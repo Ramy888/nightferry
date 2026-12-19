@@ -29,4 +29,5 @@ Behaviour, names, SQL and comments are upstream's. Only what it takes to run her
 
 Services, metrics, consumers and event definitions are left out. `migrate.ts`, `seed.ts` and `writers.ts` are
 this project's glue, not upstream's: they run the migrations with Knex (through `../migrate.ts`), fill the table,
-and list the writes the store issues.
+and list the writes the store issues. `target.ts`, also this project's, tells the judge (`src/judge/`) which migration to
+judge and how.
