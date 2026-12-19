@@ -1,7 +1,7 @@
 import type { Knex } from "knex";
 
 import { TableName } from "../src/schema.ts";
-import { createOnUpdateTrigger, dropOnUpdateTrigger } from "../triggers.ts";
+import { createOnUpdateTrigger, dropOnUpdateTrigger } from "../../triggers.ts";
 
 export async function up(knex: Knex): Promise<void> {
   if (!(await knex.schema.hasTable(TableName.EventOutbox))) {
