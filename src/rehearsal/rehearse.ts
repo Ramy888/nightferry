@@ -108,7 +108,7 @@ async function measure(
       locks,
       rewrittenTables: Object.keys(after)
         .filter((table) => before[table] !== undefined && before[table] !== after[table])
-        .sort(),
+        .sort((a, b) => Number(a > b) - Number(a < b)),
       writerErrors: errorsOf(stats),
       ...(rowCheck === undefined ? {} : { rowCheck }),
     };
