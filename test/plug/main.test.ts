@@ -13,6 +13,8 @@ const few = ["--database", DATABASE, "--rows", "1000"];
 let folder: string;
 
 beforeEach(async () => {
+  // Node 22 warns on stderr that its SQLite is experimental.
+  vi.stubEnv("NODE_NO_WARNINGS", "1");
   folder = mkdtempSync(join(tmpdir(), "nightferry-plug-"));
   await dropDatabase(DATABASE);
 });
