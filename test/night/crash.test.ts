@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { isInterrupted } from "../../src/night/night.ts";
 
 const CHILD = fileURLToPath(new URL("./child.ts", import.meta.url));
+const ROUNDS_CHILD = fileURLToPath(new URL("./rounds-child.ts", import.meta.url));
 const KILL_IN = "unit-1/rehearse";
 
 interface Child {
@@ -29,8 +30,8 @@ describe("a night killed in the middle of a stage", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  function start(maxAttempts?: number): Child {
-    const args = [CHILD, dir, KILL_IN, ...(maxAttempts ? [String(maxAttempts)] : [])];
+  function start(maxAttempts?: number, script = CHILD): Child {
+    const args = [script, dir, KILL_IN, ...(maxAttempts ? [String(maxAttempts)] : [])];
     const process = spawn(globalThis.process.execPath, args, { stdio: ["ignore", "inherit", "inherit"] });
     running.push(process);
     const exit = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
@@ -41,14 +42,14 @@ describe("a night killed in the middle of a stage", () => {
   }
 
   /** Waits for the tool's marker file, never for a number of milliseconds; fails if the child dies first. */
-  async function killWhenInTheMiddle(child: Child): Promise<void> {
+  async function killWhenInTheMiddle(child: Child, where = KILL_IN): Promise<void> {
     const marker = join(dir, "marker");
     let ended: string | undefined;
     void child.exit.then(({ code, signal }) => {
       ended = `code ${code}, signal ${signal}`;
     });
     while (!existsSync(marker)) {
-      if (ended) throw new Error(`the child ended (${ended}) before it reached the middle of ${KILL_IN}`);
+      if (ended) throw new Error(`the child ended (${ended}) before it reached the middle of ${where}`);
       await new Promise((resolve) => setTimeout(resolve, 5));
     }
     child.process.kill("SIGKILL");
@@ -136,5 +137,41 @@ describe("a night killed in the middle of a stage", () => {
     ]);
     expect(new Set(runs.map((run) => run.id)).size).toBe(3);
     expect(effects().filter((effect) => effect === KILL_IN)).toHaveLength(3);
+  });
+
+  it("decides again the same way when it is killed between a send-back and the first run of the next round", async () => {
+    await killWhenInTheMiddle(start(undefined, ROUNDS_CHILD), "the check of round 2");
+
+    const sentBack = (text: string) =>
+      text.split("\n").filter((line) => line.includes("unit-1: sent back from Rehearser to Rewriter"));
+    const before = sentBack(log());
+    expect(before).toHaveLength(1);
+    expect(before[0]).toContain("round 2: the rehearsal found a lock");
+    expect(effects()).toEqual(["unit-1/plan", "unit-1/rewrite", "unit-1/rehearse"]);
+    expect((await runsIn("unit-1/rewrite")).map((run) => run.metadata?.["round"])).toEqual([1]);
+
+    rmSync(join(dir, "hang"));
+    expect(await start(undefined, ROUNDS_CHILD).exit).toEqual({ code: 0, signal: null });
+
+    expect(JSON.parse(readFileSync(join(dir, "results.json"), "utf8"))).toEqual([
+      { unit: "unit-1", state: "done" },
+      { unit: "unit-2", state: "done" },
+    ]);
+    const after = sentBack(log());
+    expect(after.map((line) => line.replace(/^\S+/, ""))).toEqual([before[0], before[0]].map((line) => line!.replace(/^\S+/, "")));
+    expect(effects()).toEqual([
+      "unit-1/plan",
+      "unit-1/rewrite",
+      "unit-1/rehearse",
+      "unit-1/rewrite",
+      "unit-1/rehearse",
+      "unit-2/plan",
+      "unit-2/rewrite",
+      "unit-2/rehearse",
+      "unit-2/rewrite",
+      "unit-2/rehearse",
+    ]);
+    expect((await runsIn("unit-1/rewrite")).map((run) => run.metadata?.["round"])).toEqual([1, 2]);
+    expect((await runsIn("unit-1/rehearse")).map((run) => run.metadata?.["round"])).toEqual([1, 2]);
   });
 });
