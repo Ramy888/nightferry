@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { sentBackFor } from "./desk.ts";
 import type { Desk, Past } from "./desk.ts";
 import type { Judged, Plan } from "./evidence.ts";
@@ -24,6 +26,20 @@ function pastRounds(past: readonly Past[]): string {
 
 export const migrationFile = ({ target }: Desk): string => `${target.migrations}/${target.migration}.ts`;
 
+const homeOf = ({ target }: Desk): string => `target/${target.name}`;
+
+/** Undefined when the target has app code. */
+function noAppCode(desk: Desk): string | undefined {
+  const home = homeOf(desk);
+  if (existsSync(join(desk.worktree, home, "src"))) return undefined;
+  return `This target has no app code. The running release and the next one are the statements in ${home}/writers.ts. Add nothing that imitates an app.`;
+}
+
+function noAppCodeParagraph(desk: Desk): string {
+  const fact = noAppCode(desk);
+  return fact === undefined ? "" : `\n${fact}\n`;
+}
+
 export interface TirionBrief {
   desk: Desk;
   original: Judged;
@@ -33,7 +49,7 @@ export interface TirionBrief {
 
 export function tirionBrief({ desk, original, instructions, past }: TirionBrief): string {
   const { target, worktree } = desk;
-  const home = `target/${target.name}`;
+  const home = homeOf(desk);
   return `# Goal
 
 Rewrite the database migration ${migrationFile(desk)} so that it can run while the app is serving traffic. It must deliver the same schema and data as it does now, without blocking the app's writes and without breaking the release that is running or the next one. Both releases run at the same time for a while.
@@ -62,7 +78,7 @@ ${pastRounds(past)}
 
 # Rules for the rest
 
-- Move the app code in ${home}/src to the new shape.
+- ${noAppCode(desk) ?? `Move the app code in ${home}/src to the new shape.`}
 - Update the target's tests in test/target/ and test the new behaviour. Never weaken or delete a test to make it pass.
 - Say in ${home}/README.md what changed.
 - Do not commit; that is done for you.
@@ -126,7 +142,7 @@ export function rewriterInput({ desk, plan, original, source, past }: RewriterIn
   return `The migration ${migrationFile(desk)}${past.length > 0 ? ", as it was before the first round" : ""}:
 
 ${source}
-
+${noAppCodeParagraph(desk)}
 The Scout's plan. Risks:
 ${bullets(risks)}
 What it breaks in the running app:
@@ -152,7 +168,7 @@ export function skepticInput({ desk, diff, original, judged }: SkepticInput): st
   return `The rewrite of ${migrationFile(desk)}, as a diff against the code before it:
 
 ${diff.slice(0, MAX_DIFF)}${cut}
-
+${noAppCodeParagraph(desk)}
 Why the original was rewritten:
 ${listed(original.reasons)}
 

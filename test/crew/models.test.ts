@@ -1,7 +1,14 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createCrewModel, MODELS } from "../../src/crew/models.ts";
 
-type Answer = number | "reset" | { status: number; retryAfter: string };
+type Answer = number | "reset" | { status: number; retryAfter?: string; detail?: string; afterMs?: number };
+
+/** Waits like a real connection: the caller's abort ends it. */
+const silence = (ms: number, signal: AbortSignal) =>
+  new Promise<void>((resolve, reject) => {
+    setTimeout(resolve, ms);
+    signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+  });
 
 /** A fake NVIDIA: each model plays its answers in order, then repeats the last one. */
 function world(script: Partial<Record<string, Answer[]>>) {
@@ -9,7 +16,7 @@ function world(script: Partial<Record<string, Answer[]>>) {
   const waits: number[] = [];
   const lines: string[] = [];
   let clock = 0;
-  const fetch = (async (_url: unknown, init?: { body?: unknown }) => {
+  const fetch = (async (_url: unknown, init?: { body?: unknown; signal?: AbortSignal }) => {
     const { model } = JSON.parse(String(init?.body)) as { model: string };
     asked.push(model);
     const steps = script[model] ?? [200];
@@ -17,10 +24,18 @@ function world(script: Partial<Record<string, Answer[]>>) {
     if (step === "reset") {
       throw Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new Error("reset"), { code: "ECONNRESET" }) });
     }
-    const { status, retryAfter } = typeof step === "number" ? { status: step, retryAfter: undefined } : step;
+    const { status, retryAfter, detail, afterMs } = typeof step === "number" ? { status: step } as Exclude<Answer, number | "reset"> : step;
+    if (afterMs !== undefined) {
+      const started = Date.now();
+      try {
+        await silence(afterMs, init!.signal!);
+      } finally {
+        clock += Date.now() - started;
+      }
+    }
     const body = status === 200
       ? { id: "x", model, choices: [{ index: 0, message: { role: "assistant", content: `from ${model}` }, finish_reason: "stop" }] }
-      : { error: { message: "no" } };
+      : detail === undefined ? { error: { message: "no" } } : { status, title: "Bad Request", detail };
     return new Response(JSON.stringify(body), {
       status,
       headers: { "content-type": "application/json", ...(retryAfter ? { "retry-after": retryAfter } : {}) },
@@ -97,6 +112,52 @@ describe("createCrewModel", () => {
     const w = world({ [ULTRA]: [404] });
     expect(await w.ask()).toBe(`from ${SUPER}`);
     expect(w.waits).toEqual([]);
+  });
+
+  it("leaves a degraded model at once, says why, and asks it again on the next call", async () => {
+    const detail = "Function id 'abc': DEGRADED function cannot be invoked";
+    const w = world({ [ULTRA]: [{ status: 400, detail }, 200] });
+    expect(await w.ask()).toBe(`from ${SUPER}`);
+    expect(w.asked).toEqual([ULTRA, SUPER]);
+    expect(w.waits).toEqual([]);
+    expect(w.lines).toEqual([`Models: falling back from ${ULTRA} to ${SUPER} (HTTP 400: ${detail})`]);
+
+    expect(await w.ask()).toBe(`from ${ULTRA}`);
+    expect(w.asked).toEqual([ULTRA, SUPER, ULTRA]);
+    expect(w.model.answeredBy()).toBe(ULTRA);
+  });
+
+  it("clips a long explanation and keeps it on one line", async () => {
+    const w = world({ [ULTRA]: [{ status: 400, detail: `DEGRADED\n  ${"x".repeat(500)}` }] });
+    await w.ask();
+    expect(w.lines).toEqual([`Models: falling back from ${ULTRA} to ${SUPER} (HTTP 400: DEGRADED ${"x".repeat(191)}…)`]);
+  });
+
+  describe("with a model that thinks before its first byte", () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it.each([...MODELS])("waits 290 s for %s", async (name) => {
+      vi.useFakeTimers();
+      const before = MODELS.slice(0, MODELS.indexOf(name));
+      const w = world({ ...Object.fromEntries(before.map((other) => [other, [404]])), [name]: [{ status: 200, afterMs: 290_000 }] });
+      const answer = w.ask();
+      await vi.advanceTimersByTimeAsync(290_000);
+      expect(await answer).toBe(`from ${name}`);
+      expect(w.asked).toEqual([...before, name]);
+    });
+
+    it("does not ask a silent model again once its ten minutes are over", async () => {
+      vi.useFakeTimers();
+      const busy = { status: 429, retryAfter: "290" };
+      const w = world({ [ULTRA]: [busy, busy, { status: 200, afterMs: 3_600_000 }] });
+      const answer = w.ask();
+      await vi.advanceTimersByTimeAsync(700_000);
+      expect(await answer).toBe(`from ${SUPER}`);
+      expect(w.asked).toEqual([ULTRA, ULTRA, ULTRA, SUPER]);
+      expect(w.lines.at(-1)).toBe(`Models: falling back from ${ULTRA} to ${SUPER} (no answer)`);
+    });
   });
 
   it("fails at once on a refused key, which every model would refuse", async () => {

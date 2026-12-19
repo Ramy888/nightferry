@@ -3,7 +3,11 @@ import { describe, expect, it } from "vitest";
 import { withoutSecrets } from "../../src/crew/child-env.ts";
 import { run } from "../../src/crew/process.ts";
 
-const SECRETS = ["NVIDIA_API_KEY", "SONAR_TOKEN", "GH_TOKEN", "GITHUB_TOKEN", "SOME_OTHER_KEY", "lower_secret"];
+const SECRETS = [
+  ...["NVIDIA_API_KEY", "SONAR_TOKEN", "GH_TOKEN", "GITHUB_TOKEN", "SOME_OTHER_KEY", "lower_secret"],
+  ...["DB_PASSWORD", "AWS_CREDENTIALS", "GITHUB_PAT"],
+  ...["KEY", "TOKEN", "SECRET", "PASSWORD", "CREDENTIALS", "PAT"],
+];
 
 describe("withoutSecrets", () => {
   it("keeps every secret from a real child process, and passes the rest on", async () => {
@@ -22,6 +26,10 @@ describe("withoutSecrets", () => {
     } finally {
       for (const name of [...SECRETS, "NIGHTFERRY_CHILD_PROBE"]) delete process.env[name];
     }
+  });
+
+  it.each(["NIGHTFERRY_DATABASE_URL", "NIGHTFERRY_TEST_DATABASE_URL", "PATH", "MONKEY", "COMPAT", "TOKEN_COUNT"])("leaves %s", (name) => {
+    expect(withoutSecrets({ [name]: "a" })).toEqual({});
   });
 
   it("can leave the names a program needs", () => {

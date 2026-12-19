@@ -1,4 +1,4 @@
-const SECRET_NAME = /_(?:KEY|TOKEN|SECRET)$/i;
+const SECRET_NAME = /(?:^|_)(?:KEY|TOKEN|SECRET|PASSWORD|CREDENTIALS|PAT)$/i;
 
 export const isSecretName = (name: string): boolean => SECRET_NAME.test(name);
 

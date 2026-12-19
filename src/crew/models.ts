@@ -32,33 +32,67 @@ export interface CrewModelOptions {
 const ROLE = "Models";
 const BUDGET_MS = 600_000;
 const LOGGED_WAIT_MS = 30_000;
+// Omega passes this limit on to the provider, but its option type leaves it out, so it is spread in.
+const STREAM_LIMITS = { firstByteTimeoutMs: 300_000 };
+const DETAIL_LENGTH = 200;
 const REFUSED_KEY = new Set([401, 403]);
 
 const seconds = (ms: number): number => Math.round(ms / 1000);
 
+const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+/** The service's own explanation: Omega keeps the answer's body only at the end of the error's message. */
+function detailOf(error: unknown): string | undefined {
+  const message = messageOf(error);
+  const start = message.indexOf("{");
+  if (start === -1) return undefined;
+  try {
+    const { detail } = JSON.parse(message.slice(start)) as { detail?: unknown };
+    if (typeof detail !== "string") return undefined;
+    const line = detail.replace(/\s+/g, " ").trim();
+    return line.length > DETAIL_LENGTH ? `${line.slice(0, DETAIL_LENGTH)}…` : line;
+  } catch {
+    return undefined;
+  }
+}
+
 function describe(error: unknown): string {
   const status = modelErrorHttpStatus(error);
-  return status === undefined ? "no answer" : `HTTP ${status}`;
+  if (status === undefined) return "no answer";
+  const detail = detailOf(error);
+  return detail ? `HTTP ${status}: ${detail}` : `HTTP ${status}`;
 }
 
 /** One model that is asked again for up to ten minutes while it is busy or cannot be reached. */
 function patient(name: string, options: CrewModelOptions, answered: (name: string) => void): ModelProvider {
   const { apiKey, log, fetch, sleep = defaultSleep, now = Date.now } = options;
-  const asked = createProviderFromModel(`nvidia:${name}`, { apiKey, retry: false, oneKey: false, ...(fetch ? { fetch } : {}) });
+  const asked = createProviderFromModel(`nvidia:${name}`, { apiKey, retry: false, oneKey: false, ...STREAM_LIMITS, ...(fetch ? { fetch } : {}) });
   return {
     id: asked.id,
     supports: asked.supports,
     generate: async (request) => {
       const deadline = now() + BUDGET_MS;
-      const retrying = createRetryingModelProvider(asked, {
+      const withinBudget: ModelProvider = {
+        id: asked.id,
+        supports: asked.supports,
+        generate: async (attempt) => {
+          try {
+            return await asked.generate(attempt);
+          } catch (error) {
+            if (now() < deadline) throw error;
+            // Omega's budget counts only the waits, and it resends a stalled call whatever `isTransient` says.
+            // `replaySafe: false` is what stops both.
+            throw Object.assign(new Error(messageOf(error)), { status: modelErrorHttpStatus(error), replaySafe: false });
+          }
+        },
+      };
+      const retrying = createRetryingModelProvider(withinBudget, {
         totalRetryBudgetMs: BUDGET_MS,
         baseDelayMs: 2000,
         maxDelayMs: 60_000,
         maxRetryAfterMs: 300_000,
         jitter: "none",
         sleep,
-        // Omega's budget counts only the waits, so the time the calls themselves take is held against it here.
-        isTransient: (error) => now() < deadline && isTransientModelError(error),
         // The crew's model calls have no side effect, so asking twice is always safe.
         isAdditionalReplaySafe: isTransientModelError,
         onRetry: ({ delayMs, error }) => {
@@ -74,8 +108,7 @@ function patient(name: string, options: CrewModelOptions, answered: (name: strin
         return response;
       } catch (error) {
         // Omega marks this error as final, and a final error stops the fallbacks, so a fresh one is thrown.
-        const message = error instanceof Error ? error.message : String(error);
-        throw Object.assign(new Error(message), { status: modelErrorHttpStatus(error) });
+        throw Object.assign(new Error(messageOf(error)), { status: modelErrorHttpStatus(error) });
       }
     },
   };
