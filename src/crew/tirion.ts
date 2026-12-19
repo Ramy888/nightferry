@@ -120,6 +120,16 @@ async function isTheSameProcess(record: PidRecord): Promise<boolean> {
   return started !== undefined && started === record.startedAt;
 }
 
+/** A `ps -o pid=,args=` line as its pid and its arguments; undefined when it does not start with a pid and a gap. */
+function splitPsLine(line: string): { pid: number; rest: string } | undefined {
+  const trimmed = line.trimStart();
+  const gap = trimmed.search(/\s/);
+  if (gap <= 0) return undefined;
+  const pidText = trimmed.slice(0, gap);
+  for (const char of pidText) if (char < "0" || char > "9") return undefined;
+  return { pid: Number(pidText), rest: trimmed.slice(gap).trimStart() };
+}
+
 /**
  * The process running Tirion for this session, found by its own `--session-id <id>` argument.
  * This works even when the process that started it was killed before it could write the pid file.
@@ -129,9 +139,9 @@ export async function findSessionProcess(sessionId: string): Promise<PidRecord |
   const listed = await run("ps", ["-axww", "-o", "pid=,args="], { cwd: tmpdir(), env: { LC_ALL: "C" }, timeoutMs: 10_000 });
   if (listed.code !== 0) throw new Error(`ps failed (exit ${listed.code}): ${listed.stderr.trim()}`);
   for (const line of listed.stdout.split("\n")) {
-    const [, pidText, rest = ""] = /^\s*(\d+)\s+(.*)$/.exec(line) ?? [];
-    const pid = Number(pidText);
-    if (!pidText || pid === process.pid) continue;
+    const parsed = splitPsLine(line);
+    if (!parsed || parsed.pid === process.pid) continue;
+    const { pid, rest } = parsed;
     const words = rest.split(/\s+/);
     if (!words.some((word, at) => word === "--session-id" && words[at + 1] === sessionId)) continue;
     const startedAt = await processStart(pid);

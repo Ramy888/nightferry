@@ -95,7 +95,7 @@ describe("commitWork", () => {
     expect(sha).toMatch(/^[0-9a-f]{40}$/);
     expect(fx.git(worktree, "rev-parse", "HEAD").trim()).toBe(sha);
     expect(fx.git(worktree, "log", "-1", "--format=%B")).toBe("Rewrite the migration\n\nLong body.\n\nNightferry-Unit: demo/1\n\n");
-    expect(fx.git(worktree, "show", "--name-only", "--format=", "HEAD").trim().split("\n").sort()).toEqual(["old.txt", "sub/m.sql"]);
+    expect(fx.git(worktree, "show", "--name-only", "--format=", "HEAD").trim().split("\n").sort((a, b) => Number(a > b) - Number(a < b))).toEqual(["old.txt", "sub/m.sql"]);
     expect(fx.git(worktree, "status", "--porcelain")).toBe("");
   });
 

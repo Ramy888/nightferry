@@ -403,6 +403,11 @@ export async function mergePullRequest(options: MergeOptions): Promise<void> {
   if (!outcome.merged) throw new Error(`pull request ${number} was not merged at ${sha}: ${outcome.why}`);
 }
 
+/** Orders strings by UTF-16 code unit, as the default sort does, so the order is the same on every machine. */
+function byCodeUnit(a: string, b: string): number {
+  return Number(a > b) - Number(a < b);
+}
+
 /** Files that differ from where the worktree's branch left `base`: committed, modified, deleted or new. */
 export async function changedFiles(options: ChangedFilesOptions): Promise<string[]> {
   assertRef(options.base, "base");
@@ -410,5 +415,5 @@ export async function changedFiles(options: ChangedFilesOptions): Promise<string
   const changed = await git(options, options.worktree, ["diff", "--name-only", "--no-renames", "-z", fork]);
   const added = await git(options, options.worktree, ["ls-files", "--others", "--exclude-standard", "-z"]);
   const files = [...changed.split("\0"), ...added.split("\0")].filter((file) => file !== "");
-  return [...new Set(files)].sort();
+  return [...new Set(files)].sort(byCodeUnit);
 }
