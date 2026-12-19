@@ -7,7 +7,7 @@ import { run } from "../../src/crew/process.ts";
 import { targets } from "../../target/targets.ts";
 import { adminUrl } from "../rehearsal/support.ts";
 import { openNightRig, ORIGINAL, SAFE } from "./night-rig.ts";
-import { cleanUp, makeFakeGh, tempDir } from "./support.ts";
+import { cleanUp, makeFakeGh, makeFakeTirion, tempDir } from "./support.ts";
 
 afterEach(cleanUp);
 
@@ -71,15 +71,16 @@ describe("preflight", () => {
   function rig(change: Partial<PreflightOptions> = {}) {
     const dir = tempDir();
     const gh = makeFakeGh(dir);
+    const tirion = makeFakeTirion(dir);
     const lines: string[] = [];
     const options: PreflightOptions = {
       repo: dir,
       env: { NIGHTFERRY_DATABASE_URL: adminUrl(), NIGHTFERRY_TEST_DATABASE_URL: adminUrl(), NVIDIA_API_KEY: "k" },
-      childEnv: {},
+      childEnv: tirion.env,
       projectKey: "acme_app",
       log: (_role, line) => lines.push(line),
       gh: { gh: gh.command, env: gh.env, sleep: async () => {} },
-      tirion: process.execPath,
+      tirion: { command: tirion.command },
       fetch: answer({ projectStatus: { status: "OK" } }),
       ...change,
     };
@@ -90,7 +91,7 @@ describe("preflight", () => {
     const { options, lines } = rig();
     expect(await preflight(options)).toBe(true);
     expect(lines.map((line) => line.split(":")[0])).toEqual(
-      ["Node", "Postgres", "tirion", "gh", "gh login", "model key", "quality gate"].map((what) => `check ${what}`),
+      ["Node", "Postgres", "tirion", "gh", "gh login", "model key", "quality gate", "Tirion's provider"].map((what) => `check ${what}`),
     );
   });
 
@@ -102,8 +103,8 @@ describe("preflight", () => {
     ["no database url", () => ({ env: {} }), /NIGHTFERRY_DATABASE_URL is not set/],
     ["no database url for the tests", () => ({ env: { NIGHTFERRY_DATABASE_URL: adminUrl() } }), /NIGHTFERRY_TEST_DATABASE_URL is not set/],
     ["a Postgres that is not there", () => ({ env: { ...env(), NIGHTFERRY_DATABASE_URL: DEAD } }), /check Postgres failed/],
-    ["no tirion", () => ({ tirion: "/nowhere/tirion" }), /check tirion failed/],
-    ["a tirion that does not work", () => ({ tirion: "/usr/bin/false" }), /check tirion failed.*exit 1/],
+    ["no tirion", () => ({ tirion: { command: "/nowhere/tirion" } }), /check tirion failed/],
+    ["a tirion that does not work", () => ({ tirion: { command: "/usr/bin/false" } }), /check tirion failed.*exit 1/],
     ["no model key", () => ({ env: { ...env(), NVIDIA_API_KEY: "" } }), /NVIDIA_API_KEY is not set/],
     ["a gate that cannot be read", () => ({ fetch: answer({}, 404) }), /HTTP 404 for acme_app/],
     ["a gate without a status", () => ({ fetch: answer({}) }), /no gate status/],

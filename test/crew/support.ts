@@ -121,6 +121,8 @@ export interface TirionStep {
   text?: string | null;
   status?: string;
   code?: number;
+  /** Printed before it ends. */
+  stderr?: string;
 }
 
 export interface TirionCall {
@@ -154,6 +156,10 @@ const TIRION_SOURCE = `
 const fs = require("node:fs");
 const path = require("node:path");
 const args = process.argv.slice(2);
+if (args[0] === "--version") {
+  process.stdout.write("tirion 1\\n");
+  process.exit(0);
+}
 const flag = (name) => args[args.indexOf(name) + 1];
 const statePath = process.env.TIRION_FAKE_STATE;
 const state = JSON.parse(fs.readFileSync(statePath, "utf8"));
@@ -179,6 +185,7 @@ const waitFor = async (file) => {
 };
 (async () => {
   const kind = step.do || "complete";
+  if (step.stderr) process.stderr.write(step.stderr);
   if (kind === "drop") {
     process.stderr.write("error: provider stream failed: connection reset\\n");
     process.exit(1);
