@@ -6,8 +6,8 @@ import { asAdmin, dropDatabase } from "../rehearsal/support.ts";
 
 export { adminUrl, urlFor, withClient } from "../rehearsal/support.ts";
 
-const REPOSITORY = fileURLToPath(new URL("../../", import.meta.url));
-const FIXTURES = join(REPOSITORY, ".nightferry/test-judge");
+export const REPOSITORY = fileURLToPath(new URL("../../", import.meta.url));
+export const FIXTURES = join(REPOSITORY, ".nightferry/test-judge");
 
 export const CERTIFICATES = "target/certificates/migrations";
 export const UPSTREAM = `${CERTIFICATES}/20251021112356_add-certificate-auto-renewal.ts`;

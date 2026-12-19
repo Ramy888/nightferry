@@ -1,16 +1,18 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { main } from "../../src/judge/main.ts";
-import { adminUrl, dropDatabases, fixture, migrationFile, removeFixture, UPSTREAM, type Fixture } from "./support.ts";
+import { adminUrl, dropDatabases, fixture, FIXTURES, migrationFile, removeFixture, REPOSITORY, UPSTREAM, type Fixture } from "./support.ts";
 
 const PREFIX = "nf_test_judge_c_";
 const NAME = "command";
 const CHILD = fileURLToPath(new URL("child.ts", import.meta.url));
-const folder = mkdtempSync(join(tmpdir(), "nightferry-judge-"));
+mkdirSync(FIXTURES, { recursive: true });
+const folder = mkdtempSync(join(FIXTURES, "results-"));
+const outside = mkdtempSync(join(tmpdir(), "nightferry-judge-"));
 const out = join(folder, "result.json");
 let repo: Fixture;
 
@@ -21,7 +23,7 @@ beforeEach(() => {
 });
 afterAll(async () => {
   removeFixture(NAME);
-  rmSync(folder, { recursive: true, force: true });
+  for (const made of [folder, outside]) rmSync(made, { recursive: true, force: true });
   await dropDatabases(PREFIX);
 });
 
@@ -140,6 +142,66 @@ describe("the judge command", () => {
     await refuse(argumentsFor(repo.sha, "--rows", "1e3"), /--rows must be a positive whole number/);
     await refuse(argumentsFor(repo.sha, "--target", "other"), /no target named "other"; there is certificates, event-outbox/);
     await refuse(argumentsFor(repo.sha, "--nonsense"), /nonsense/);
+  });
+
+  it("refuses an --out or --original outside its folders, and leaves the file there alone", async () => {
+    const victim = join(outside, "victim.json");
+    writeFileSync(victim, "keep me");
+    const paths = [
+      victim,
+      join(outside, "missing/result.json"),
+      `${folder}/${relative(folder, victim)}`,
+      join(REPOSITORY, "result.json"),
+      join(REPOSITORY, ".nightferry-other/result.json"),
+      join(REPOSITORY, "runs-other/result.json"),
+      `${REPOSITORY}runs/../result.json`,
+    ];
+    for (const path of paths) {
+      await refuse(argumentsFor(repo.sha, "--out", path), /--out must be below .*\.nightferry or .*runs$/);
+      await refuse(argumentsFor(repo.sha, "--original", path), /--original must be below .*\.nightferry or .*runs$/);
+    }
+    expect(readFileSync(victim, "utf8")).toBe("keep me");
+  });
+
+  it("refuses a link that leads outside, whether or not what it leads to exists", async () => {
+    const victim = join(outside, "victim.json");
+    writeFileSync(victim, "keep me");
+    const links = mkdtempSync(join(folder, "links-"));
+    symlinkSync(outside, join(links, "folder"));
+    symlinkSync(victim, join(links, "file.json"));
+    symlinkSync(join(outside, "absent.json"), join(links, "dangling.json"));
+    for (const path of ["folder/victim.json", "folder/new/deeper/result.json", "file.json", "dangling.json"]) {
+      await refuse(argumentsFor(repo.sha, "--out", join(links, path)), /--out .*link/);
+      await refuse(argumentsFor(repo.sha, "--original", join(links, path)), /--original .*link/);
+    }
+    await refuse(argumentsFor(repo.sha, "--root", join(links, "folder")), /--root .*link/);
+    rmSync(links, { recursive: true });
+    expect(readFileSync(victim, "utf8")).toBe("keep me");
+    expect(readdirSync(outside)).toEqual(["victim.json"]);
+  });
+
+  it("refuses an --out or --original that is not a .json file, and leaves it alone", async () => {
+    const notes = join(folder, "notes.txt");
+    writeFileSync(notes, "keep me");
+    await refuse(argumentsFor(repo.sha, "--out", notes), /--out must be a \.json file/);
+    await refuse(argumentsFor(repo.sha, "--original", notes), /--original must be a \.json file/);
+    expect(readFileSync(notes, "utf8")).toBe("keep me");
+    rmSync(notes);
+  });
+
+  it("judges only its own checkout or a folder below its .nightferry", async () => {
+    for (const root of [outside, join(REPOSITORY, "src"), join(REPOSITORY, ".."), join(REPOSITORY, "runs/checkout")]) {
+      await refuse(argumentsFor(repo.sha, "--root", root), /--root must be below .*\.nightferry$/);
+    }
+    await refuse(argumentsFor("0".repeat(40), "--root", REPOSITORY), /the root is at [0-9a-f]{40}, not at 0{40}/);
+  });
+
+  it("creates the folder of the result when it is missing", async () => {
+    const nested = join(folder, "new/deeper/result.json");
+    const { code, errors } = await inProcess(argumentsFor(repo.sha, "--out", nested));
+    expect({ code, errors }).toEqual({ code: 0, errors: [] });
+    expect(JSON.parse(readFileSync(nested, "utf8"))).toMatchObject({ sha: repo.sha });
+    rmSync(join(folder, "new"), { recursive: true });
   });
 
   it("runs as plain `node src/judge/main.ts`", () => {
