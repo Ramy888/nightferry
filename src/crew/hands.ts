@@ -5,8 +5,9 @@ import { FIRST_ROUND, historyOf, isAbout, originalOf, requireCommitOf, requireOr
 import type { CrewOptions, Desk } from "./desk.ts";
 import { gateShape } from "./evidence.ts";
 import { judge, measured, testRound } from "./measure.ts";
+import { CLOSED } from "./record.ts";
 import { pullRequestText } from "./report.ts";
-import { describePullRequest, findPullRequest, mergePullRequest, openPullRequest, pushBranch } from "./repo.ts";
+import { describePullRequest, findPullRequest, mergePullRequest, openPullRequest, pullRequestUrl, pushBranch } from "./repo.ts";
 import type { FoundPullRequest } from "./repo.ts";
 import type { Station } from "./station.ts";
 import { brief, clip, messageOf } from "./text.ts";
@@ -90,6 +91,15 @@ async function publish(crew: CrewOptions, desk: Desk, round: number, sha: string
   return number;
 }
 
+/** Kept before the gate is asked, so that a unit parked at the gate still shows its pull request. */
+async function recordPullRequest(crew: CrewOptions, desk: Desk, round: number, sha: string, number: number): Promise<void> {
+  const url = await pullRequestUrl({ ...crew.gh, repo: crew.repo, number }).catch((error: unknown) => {
+    crew.log("Gatekeeper", `${desk.unit}: the link of pull request #${number} is not known: ${clip(messageOf(error), 300)}`);
+    return undefined;
+  });
+  desk.evidence.write(`pull-${round}`, { sha, round }, { number, url });
+}
+
 function gateEvidence(pullRequest: number, verdict: Exclude<GateVerdict, { verdict: "timeout" }>): object {
   const failed = verdict.verdict === "failed" ? verdict : { conditions: [], issues: [] };
   return { pullRequest, verdict: verdict.verdict, conditions: failed.conditions.map(conditionText), issues: failed.issues.map(issueText) };
@@ -114,6 +124,7 @@ export function gate(crew: CrewOptions): Station {
     work: async (desk, round) => {
       const sha = await requireCommitOf(crew, desk, round);
       const pullRequest = await publish(crew, desk, round, sha);
+      await recordPullRequest(crew, desk, round, sha, pullRequest);
       crew.log("Gatekeeper", `${desk.unit}: pull request #${pullRequest} is at ${sha.slice(0, 8)}, waiting for the quality gate`);
       const waiting = { timeoutMs: GATE_TIMEOUT_MS, pollMs: GATE_POLL_MS, ...crew.gate };
       const verdict = await waitForGate({ ...waiting, projectKey: crew.projectKey, pullRequest, sha });
@@ -140,7 +151,7 @@ export function merge(crew: CrewOptions): Station {
     check: async (desk, round) => {
       const { number, state } = await judgedPullRequest(crew, desk, await requireCommitOf(crew, desk, round));
       if (state === "MERGED") return { state: "done", evidence: `pull request #${number} is merged` };
-      if (state === "CLOSED") return { state: "waiting", reason: `pull request #${number} passed, and was closed without merging it` };
+      if (state === "CLOSED") return { state: "waiting", reason: `pull request #${number} passed, and ${CLOSED}` };
       return crew.merge ? { state: "open" } : { state: "waiting", reason: `merging is off tonight; pull request #${number} passed` };
     },
     work: async (desk, round) => {

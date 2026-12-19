@@ -4,7 +4,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { APP, CHANGE, openNightRig, PLAN, SAFE, shownTo, writes } from "./night-rig.ts";
+import { APP, CHANGE, openNightRig, PLAN, SAFE, shownTo, SUMMARY, writes } from "./night-rig.ts";
 import { cleanUp, tick, track, waitForFile } from "./support.ts";
 
 const CHILD = fileURLToPath(new URL("./night-child.ts", import.meta.url));
@@ -35,7 +35,7 @@ describe("a night", { timeout: 60_000 }, () => {
     expect(rig.evidence("gate-1")).toMatchObject({ sha, verdict: "passed", pullRequest: 1 });
     expect(rig.gh.merges()).toEqual([["pr", "merge", "1", "--merge", "--match-head-commit", sha]]);
     expect(rig.log()).toContain("pull request #1 is merged");
-    expect(rig.log()).toMatch(/Scout, Rewriter, Skeptic think with a language model.*\n.*Rehearser, Gatekeeper run code only/);
+    expect(rig.log()).toMatch(/Scout, Rewriter, Skeptic, Reporter think with a language model.*\n.*Rehearser, Gatekeeper run code only/);
 
     const body = rig.gh.state().calls.find((call) => call[1] === "create")?.find((arg) => arg.startsWith("--body="));
     expect(body).toContain("| 2100 ms | 12 ms |");
@@ -53,6 +53,30 @@ describe("a night", { timeout: 60_000 }, () => {
     const before = rig.tirion.calls().length + rig.probes().length;
     expect(await rig.run(["--merge"])).toBe(0);
     expect(rig.tirion.calls().length + rig.probes().length).toBe(before);
+  });
+
+  it("leaves a Morning Report with the link to merge, the step to sign, and the calls to GitHub it repeated", async () => {
+    const contract = "target/demo/contract/3_drop.ts";
+    const rig = openNightRig();
+    rig.tirion.script([writes(SAFE, { ...NEW_APP, [contract]: 'export const up = (db) => db.raw(`ALTER TABLE "items" DROP COLUMN "a"`);\n' })]);
+    rig.gh.update({ plan: { list: [{ fail: "HTTP 502: Bad Gateway" }] } });
+    expect(await rig.run([], { gh: { gh: rig.world.gh.command, env: rig.world.gh.env, tries: 2, waitMs: 1 } })).toBe(0);
+    const report = rig.report();
+    expect(report).toContain(`> ${SUMMARY.summary}`);
+    expect(report).toContain("1. Merge [pull request 1](https://github.example/acme/app/pull/1): **2\\_change**.");
+    expect(report).toContain(`2. Sign the destructive step \`${contract}\` on the branch \`night/${rig.world.night}-demo\`. It drops: \`ALTER TABLE "items" DROP COLUMN "a"\`.`);
+    expect(report).toContain("- Calls to GitHub that had to be repeated: 1");
+    expect(report).toContain("| hurts | 2100 ms | 12 ms | — | — | 1 |");
+  });
+
+  it("reports a night that an error broke off", async () => {
+    const rig = openNightRig();
+    const errors: string[] = [];
+    const check = () => Promise.reject(new Error("the disk is full"));
+    expect(await rig.run([], { check, printError: (line) => errors.push(line) })).toBe(1);
+    expect(errors).toEqual(["night: the disk is full"]);
+    expect(rig.report()).toContain("night broken off: the disk is full");
+    expect(rig.report()).toContain("0 migrations of 1 were rehearsed");
   });
 
   it("stops before the merge when merging is off", async () => {

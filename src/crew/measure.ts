@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
+import { contractsIn } from "./contract.ts";
 import { requireOriginal } from "./desk.ts";
 import type { CrewOptions, Desk } from "./desk.ts";
 import { judgedShape, rewriteShape } from "./evidence.ts";
@@ -66,7 +67,8 @@ export async function testRound(crew: CrewOptions, desk: Desk, sha: string, roun
   await restoreCommit({ ...crew.git, worktree: desk.worktree, sha });
   const files = await changedFiles({ ...crew.git, worktree: desk.worktree, base: desk.base });
   const rewrite = desk.notes.read(`rewrite-${round}`, { sha, round }, rewriteShape);
-  const result: Round = { passed: false, reasons: [], changedFiles: files, commands: [], ...(rewrite ? { rewrite } : {}) };
+  const contracts = await contractsIn(crew, desk, sha, files);
+  const result: Round = { passed: false, reasons: [], changedFiles: files, commands: [], contracts, ...(rewrite ? { rewrite } : {}) };
   const outside = files.filter((file) => !mayChange(file, desk.target));
   if (outside.length > 0) return { ...result, reasons: outside.map((file) => `${file} was changed, and may not be; put it back as it was`) };
   for (const command of COMMANDS) {

@@ -2,6 +2,7 @@ import { mkdirSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { RunTimeout, run, withRetry } from "./process.ts";
 import type { Attempt, RunResult } from "./process.ts";
+import { messageOf } from "./text.ts";
 
 export interface RetryTools {
   /** Attempts in all. Default 7, whose waits add up to 315 s: GitHub is out of reach for a minute at a time. */
@@ -9,6 +10,8 @@ export interface RetryTools {
   /** First wait between attempts; it doubles. Default 5 s. */
   waitMs?: number;
   sleep?: (ms: number) => Promise<void>;
+  /** Told why a call is about to be repeated. */
+  onRetry?: (why: string) => void;
 }
 
 export interface GitTools {
@@ -137,8 +140,15 @@ const branchOf = (unit: string): string => `night/${unit}`;
 const isTransient = (attempt: Attempt<unknown>): boolean =>
   !attempt.ok && (attempt.error instanceof RunTimeout || (attempt.error instanceof CommandFailed && attempt.error.transient));
 
+const retrying = ({ tries = TRIES, waitMs = WAIT_MS, sleep, onRetry }: RetryTools) => ({
+  tries,
+  waitMs,
+  sleep,
+  onRetry: (attempt: Attempt<unknown>) => onRetry?.(attempt.ok ? "GitHub shows no effect of it" : messageOf(attempt.error)),
+});
+
 function retryTransient<T>(tools: RetryTools, attempt: () => Promise<T>): Promise<T> {
-  return withRetry(attempt, { tries: tools.tries ?? TRIES, waitMs: tools.waitMs ?? WAIT_MS, sleep: tools.sleep, retryable: isTransient });
+  return withRetry(attempt, { ...retrying(tools), retryable: isTransient });
 }
 
 function assertUnit(unit: string): void {
@@ -396,9 +406,7 @@ export async function openPullRequest(options: PullRequestOptions): Promise<Pull
       return found ?? { missing: created };
     },
     {
-      tries: options.tries ?? TRIES,
-      waitMs: options.waitMs ?? WAIT_MS,
-      sleep: options.sleep,
+      ...retrying(options),
       retryable: (attempt) => attempt.ok && "missing" in attempt.value && failedTransiently(attempt.value.missing),
     },
   );
@@ -427,6 +435,14 @@ export async function findPullRequest(options: FindPullRequestOptions): Promise<
   assertUnit(options.unit);
   const all = await listPullRequests(options, options.repo, branchOf(options.unit), "all");
   return all.reduce<FoundPullRequest | undefined>((newest, found) => (newest === undefined || found.number > newest.number ? found : newest), undefined);
+}
+
+/** Where a person finds the pull request. */
+export async function pullRequestUrl(options: GhTools & { repo: string; number: number }): Promise<string> {
+  const answer = await ghRead(options, options.repo, ["pr", "view", String(options.number), "--json", "url"]);
+  const { url } = (answer ?? {}) as Record<string, unknown>;
+  if (typeof url !== "string") throw new Error("gh pr view answered without url");
+  return url;
 }
 
 /** Merges the pull request only if its head is exactly `sha`, and confirms it from GitHub afterwards. */
@@ -459,9 +475,7 @@ export async function mergePullRequest(options: MergeOptions): Promise<void> {
       };
     },
     {
-      tries: options.tries ?? TRIES,
-      waitMs: options.waitMs ?? WAIT_MS,
-      sleep: options.sleep,
+      ...retrying(options),
       retryable: (attempt) => attempt.ok && !attempt.value.merged && attempt.value.again,
     },
   );

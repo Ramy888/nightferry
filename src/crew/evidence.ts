@@ -34,6 +34,8 @@ export const roundShape = z.object({
   commands: z.array(z.object({ command: z.string(), passed: z.boolean(), failing: z.array(z.string()), output: z.string() })),
   judged: judgedShape.optional(),
   rewrite: rewriteShape.optional(),
+  /** The destructive steps that the rewrite leaves for a person to sign. */
+  contracts: z.array(z.object({ file: z.string(), drops: z.array(z.string()) })).optional(),
 });
 
 const findingShape = z.object({ file: z.string(), quote: z.string(), problem: z.string() });
@@ -55,6 +57,9 @@ export const gateShape = z.object({
   issues: z.array(z.string()),
 });
 
+export const pullShape = z.object({ number: z.number(), url: z.string().optional() });
+
+export type Pull = z.infer<typeof pullShape>;
 export type Plan = z.infer<typeof planShape>;
 export type Judged = z.infer<typeof judgedShape>;
 export type Round = z.infer<typeof roundShape>;
@@ -71,6 +76,8 @@ export interface Evidence {
   write(name: string, about: About, body: object): void;
   /** Undefined unless the file is whole, has the shape and is about this very unit, sha and round. */
   read<T>(name: string, about: About, shape: z.ZodType<T>): T | undefined;
+  /** Like `read`, for a reader that has no git to tell it the sha; it must hold the rest of the evidence against this one. */
+  find<T>(name: string, round: number, shape: z.ZodType<T>): { sha: string; body: T } | undefined;
 }
 
 export interface EvidenceOptions {
@@ -81,7 +88,19 @@ export interface EvidenceOptions {
 
 export function openEvidence({ folder, unit, scrub }: EvidenceOptions): Evidence {
   const fileOf = (name: string) => join(folder, `${name}.json`);
+  const find: Evidence["find"] = (name, round, shape) => {
+    let found: unknown;
+    try {
+      found = JSON.parse(readFileSync(fileOf(name), "utf8"));
+    } catch {
+      return undefined;
+    }
+    const bound = z.object({ unit: z.literal(unit), round: z.literal(round), sha: z.string() }).safeParse(found).data;
+    const body = shape.safeParse(found).data;
+    return bound && body ? { sha: bound.sha, body } : undefined;
+  };
   return {
+    find,
     write: (name, { sha, round }, body) => {
       mkdirSync(folder, { recursive: true });
       const unfinished = `${fileOf(name)}.${process.pid}.tmp`;
@@ -89,15 +108,8 @@ export function openEvidence({ folder, unit, scrub }: EvidenceOptions): Evidence
       renameSync(unfinished, fileOf(name));
     },
     read: (name, { sha, round }, shape) => {
-      let found: unknown;
-      try {
-        found = JSON.parse(readFileSync(fileOf(name), "utf8"));
-      } catch {
-        return undefined;
-      }
-      const binding = z.object({ unit: z.literal(unit), round: z.literal(round), sha: z.literal(sha) });
-      if (!binding.safeParse(found).success) return undefined;
-      return shape.safeParse(found).data;
+      const found = find(name, round, shape);
+      return found?.sha === sha ? found.body : undefined;
     },
   };
 }

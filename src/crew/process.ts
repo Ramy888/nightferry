@@ -78,6 +78,8 @@ export interface RetryOptions<T> {
   waitMs: number;
   /** Sees what an attempt returned or threw. */
   retryable: (attempt: Attempt<T>) => boolean;
+  /** Told about each attempt that is about to be repeated. */
+  onRetry?: (attempt: Attempt<T>) => void;
   sleep?: (ms: number) => Promise<void>;
 }
 
@@ -98,6 +100,7 @@ export async function withRetry<T>(attempt: () => Promise<T>, options: RetryOpti
       if (result.ok) return result.value;
       throw result.error;
     }
+    options.onRetry?.(result);
     await sleep(wait);
     wait *= 2;
   }

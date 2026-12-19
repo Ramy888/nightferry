@@ -77,6 +77,7 @@ export const PLAN = {
   approach: "Add b and keep both in step.",
 };
 const PASS = { findings: [], verdict: "pass" };
+export const SUMMARY = { summary: "Read the list below before you decide." };
 
 export interface NightRig {
   world: World;
@@ -86,6 +87,7 @@ export interface NightRig {
   log(): string;
   evidence<T = Record<string, unknown>>(name: string): T;
   evidenceFile(name: string): string;
+  report(): string;
   /** Everything under `runs/`, as one text. */
   published(): string;
   probes(): { who: string; original?: boolean; env: string[] }[];
@@ -145,6 +147,7 @@ export function openNightRig(original = ORIGINAL): NightRig {
     git: (...args) => fx.git(fx.repo, ...args).trim(),
     log: () => readFileSync(join(runs, "night.log"), "utf8"),
     evidenceFile,
+    report: () => readFileSync(join(runs, "report.md"), "utf8"),
     evidence: <T>(name: string) => JSON.parse(readFileSync(evidenceFile(name), "utf8")) as T,
     published: () =>
       readdirSync(runs, { recursive: true, withFileTypes: true })
@@ -178,7 +181,7 @@ function fakeSonar(world: World): FetchLike {
 }
 
 export function runWorld(world: World, args: string[], settings: NightSettings): Promise<number> {
-  const queues: Record<string, object[]> = { file_plan: [PLAN], hand_to_tirion: [{ instructions: "Add b, then a trigger." }], file_review: [PASS], ...world.models };
+  const queues: Record<string, object[]> = { file_plan: [PLAN], hand_to_tirion: [{ instructions: "Add b, then a trigger." }], file_review: [PASS], file_summary: [SUMMARY], ...world.models };
   const provider = functionModel({
     id: "scripted",
     respond: (request) => {
