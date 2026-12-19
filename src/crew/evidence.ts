@@ -38,7 +38,13 @@ export const roundShape = z.object({
   contracts: z.array(z.object({ file: z.string(), drops: z.array(z.string()) })).optional(),
 });
 
-const findingShape = z.object({ file: z.string(), quote: z.string(), problem: z.string() });
+const findingShape = z.object({
+  file: z.string(),
+  quote: z.string(),
+  problem: z.string(),
+  /** What has to be changed; evidence of earlier nights does not say it. */
+  change: z.string().optional(),
+});
 
 export const reviewShape = z.object({
   model: z.string(),

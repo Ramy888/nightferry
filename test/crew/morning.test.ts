@@ -41,7 +41,7 @@ describe("the Morning Report", () => {
     morning.round("orders", 1, { sha: shaOf("a"), reasons: ["insert-item was blocked for 900 ms"] });
     morning.round("orders", 2, {
       sha: shaOf("b"), gate: "passed", url: URL, contracts: [CONTRACT],
-      findings: [{ file: "target/a.ts", quote: "const a = 1;", problem: "the name lies" }],
+      findings: [{ file: "target/a.ts", quote: "const a = 1;", problem: "the name lies", change: "Name it after what it holds." }],
     });
     morning.say("orders", "Gatekeeper", READY);
     morning.pass(95);
@@ -139,7 +139,7 @@ describe("the Morning Report", () => {
     const morning = openMorning();
     morning.begin("orders");
     morning.original("orders", [hostile, "1. one", "- [ ] task"], 2100);
-    morning.round("orders", 1, { sha: shaOf("a"), summary: hostile, gate: "passed", url: "javascript:alert(1)", findings: [{ file: hostile, quote: hostile, problem: hostile }] });
+    morning.round("orders", 1, { sha: shaOf("a"), summary: hostile, gate: "passed", url: "javascript:alert(1)", findings: [{ file: hostile, quote: hostile, problem: hostile, change: hostile }] });
     morning.say("orders", "Supervisor", `parked at gate: ${hostile}`);
     morning.end();
     const report = reportOf(morning);

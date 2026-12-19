@@ -157,7 +157,8 @@ export async function historyOf(crew: CrewOptions, desk: Desk, last: number): Pr
   return past;
 }
 
-export const findingText = ({ file, quote, problem }: Review["findings"][number]): string => `${file}, at "${quote.trim()}": ${problem}`;
+export const findingText = ({ file, quote, problem, change }: Review["findings"][number]): string =>
+  `${file}, at "${quote.trim()}": ${problem}${change === undefined ? "" : ` (change: ${change})`}`;
 
 /** Why a round was sent back, by whom; undefined when it was not. */
 export function sentBackFor({ tested, review, gate }: Past): { by: string; reasons: string[] } | undefined {

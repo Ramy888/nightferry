@@ -96,7 +96,7 @@ npm run report -- --night d21
 | Scout | What the migration locks and which of the app's statements it breaks | Model; code refuses quotes that are not in the source | The plan, by way of the Rehearser, to the Rewriter |
 | Rehearser | Measuring the original; then checking the changed files, typecheck, tests and measuring the rewrite | Code | A hurting original to the Rewriter; a safe rewrite to the Skeptic, any other back to the Rewriter |
 | Rewriter | How the migration is rewritten | Model; Tirion writes the code | A commit to the Rehearser |
-| Skeptic | What measuring cannot see, such as weakened tests | Model; code drops findings whose quote is not in the file, and lets it send a migration back once | The rewrite to the Gatekeeper, or findings to the Rewriter |
+| Skeptic | What measuring cannot see, such as weakened tests | Model; code refuses findings that name no change, drops those whose quote is not in the file, and lets it send a migration back once | The rewrite to the Gatekeeper, or findings to the Rewriter |
 | Gatekeeper | The pull request, SonarQube's verdict and the merge | Code | A failed gate to the Rewriter; a passed one to you, or merged with `--merge` |
 | Reporter | The Morning Report | Code writes the report; a model adds at most 80 words above it, refused if a number is not in the report | The report to you |
 

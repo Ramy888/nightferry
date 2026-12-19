@@ -1,6 +1,7 @@
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { findingText } from "../../src/crew/desk.ts";
 import { openEvidence, reviewShape } from "../../src/crew/evidence.ts";
 import { cleanUp, tempDir } from "./support.ts";
 
@@ -23,6 +24,15 @@ describe("openEvidence", () => {
     expect(evidence.read("review-2", { sha: SHA, round: 2 }, reviewShape)).toMatchObject(review);
     expect(readdirSync(folder)).toEqual(["review-2.json"]);
     expect(JSON.parse(readFileSync(join(folder, "review-2.json"), "utf8"))).toMatchObject({ unit: "d1-demo", round: 2, sha: SHA });
+  });
+
+  it("still reads a review of an earlier night, whose findings name no change", () => {
+    const { evidence } = world();
+    const finding = { file: "a.ts", quote: "const a = 1;", problem: "the name lies" };
+    evidence.write("review-1", { sha: SHA, round: 1 }, { ...review, findings: [finding] });
+    const read = evidence.read("review-1", { sha: SHA, round: 1 }, reviewShape);
+    expect(read?.findings).toEqual([finding]);
+    expect(read?.findings.map(findingText)).toEqual(['a.ts, at "const a = 1;": the name lies']);
   });
 
   it("does not take a file about another sha, round or unit for evidence", () => {
