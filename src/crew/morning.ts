@@ -15,6 +15,8 @@ const NOT_MEASURED = "—";
 const MAX_REASONS = 5;
 const MAX_REMARKS = 10;
 const MAX_TEXT = 400;
+/** A remark ends with the change it asks for, which must not be what is cut off. */
+const MAX_REMARK = 1200;
 const SECOND_MS = 1000;
 const MINUTE_S = 60;
 const HOUR_S = 3600;
@@ -43,6 +45,7 @@ const STAGES: Record<string, string> = {
 const branchOf = ({ id }: UnitRecord): string => `night/${id}`;
 const nameOf = ({ migration }: UnitRecord): string => `**${inline(migration)}**`;
 const quoted = (text: string): string => inline(clip(text, MAX_TEXT));
+const remark = (text: string): string => inline(clip(text, MAX_REMARK));
 const counted = (count: number, noun: string): string => `${count} ${noun}${count === 1 ? "" : "s"}`;
 const pullOf = ({ rounds }: UnitRecord) => rounds.findLast(({ pull }) => pull !== undefined)?.pull;
 
@@ -166,7 +169,7 @@ function details(unit: UnitRecord): string {
     `### ${inline(unit.migration)}`,
     harmOf(unit),
     ...(rounds.length > 0 ? [`The rewrite:\n\n${bullets(rounds)}`] : []),
-    ...(remarks.length > 0 ? [`The Skeptic's open remarks:\n\n${bullets(upTo(remarks.map(findingText), MAX_REMARKS))}`] : []),
+    ...(remarks.length > 0 ? [`The Skeptic's open remarks:\n\n${bullets(upTo(remarks.map(findingText), MAX_REMARKS, remark))}`] : []),
     thinkersOf(unit),
   ];
   return parts.join("\n\n");

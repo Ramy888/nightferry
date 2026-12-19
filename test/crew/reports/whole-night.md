@@ -42,7 +42,7 @@ The rewrite:
 
 The Skeptic's open remarks:
 
-- target/a.ts, at "const a = 1;": the name lies
+- target/a.ts, at "const a = 1;": the name lies (change: Name it after what it holds.)
 
 Planned by planner. Rewrite directed by director, written by Tirion. Reviewed by reviewer.
 

@@ -31,7 +31,7 @@ The rewrite:
 
 The Skeptic's open remarks:
 
-- \<img src=x onerror=alert(1)\> \| a \| b \| # Merged `@octocat` fixes `#12` and `acme/app#3,` see `https://evil.example` !\[x\](javascript:1) \`tick\` \*\*bold\*\* gnp, at "\<img src=x onerror=alert(1)\> \| a \| b \| # Merged `@octocat` fixes `#12` and `acme/app#3,` see `https://evil.example` !\[x\](javascript:1) \`tick\` \*\*bold\*\* gnp": \<img src=x onerror=alert(1)\> \| a \| b \| # Merged `@octocat` fixes `#12` and `acme/app#3,` see https:/…
+- \<img src=x onerror=alert(1)\> \| a \| b \| # Merged `@octocat` fixes `#12` and `acme/app#3,` see `https://evil.example` !\[x\](javascript:1) \`tick\` \*\*bold\*\* gnp, at "\<img src=x onerror=alert(1)\> \| a \| b \| # Merged `@octocat` fixes `#12` and `acme/app#3,` see `https://evil.example` !\[x\](javascript:1) \`tick\` \*\*bold\*\* gnp": \<img src=x onerror=alert(1)\> \| a \| b \| # Merged `@octocat` fixes `#12` and `acme/app#3,` see `https://evil.example` !\[x\](javascript:1) \`tick\` \*\*bold\*\* gnp (change: \<img src=x onerror=alert(1)\> \| a \| b \| # Merged `@octocat` fixes `#12` and `acme/app#3,` see `https://evil.example` !\[x\](javascript:1) \`tick\` \*\*bold\*\* gnp)
 
 Planned by planner. Rewrite directed by director, written by Tirion. Reviewed by reviewer.
 

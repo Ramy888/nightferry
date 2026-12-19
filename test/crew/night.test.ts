@@ -115,8 +115,8 @@ describe("a night", { timeout: 60_000 }, () => {
   });
 
   it("drops the Skeptic's invented quote, and lets a real one send the unit back only once", async () => {
-    const invented = { file: APP, quote: "never written", problem: "made up" };
-    const real = { file: APP, quote: "export const column = 'b';", problem: "writes only the new shape" };
+    const invented = { file: APP, quote: "never written", problem: "made up", change: "Undo it." };
+    const real = { file: APP, quote: "export const column = 'b';", problem: "writes only the new shape", change: "Write column a too." };
     const rig = openNightRig();
     rig.world.models["file_review"] = [{ findings: [invented, real], verdict: "send_back" }];
     rig.tirion.script([good, writes(`${SAFE}// again\n`)]);
@@ -124,16 +124,32 @@ describe("a night", { timeout: 60_000 }, () => {
     expect(rounds(rig.log())).toEqual(["sent back from Skeptic to Rewriter, round 2"]);
     expect(rig.evidence("review-1")).toMatchObject({ sentBack: true, findings: [real], dropped: [invented] });
     expect(rig.evidence("review-2")).toMatchObject({ sentBack: false, findings: [real] });
-    expect(rig.gh.state().calls.find((call) => call[1] === "create")?.join()).toContain("writes only the new shape");
+    expect(rig.gh.state().calls.find((call) => call[1] === "create")?.join()).toContain("writes only the new shape (change: Write column a too.)");
+    expect(rig.tirion.calls()[1]!.prompt).toContain("writes only the new shape (change: Write column a too.)");
+    expect(rig.report()).toContain("writes only the new shape (change: Write column a too.)");
   });
 
   it("does not send a unit back for invented quotes alone", async () => {
     const rig = openNightRig();
-    rig.world.models["file_review"] = [{ findings: [{ file: "no/such.ts", quote: "x", problem: "made up" }], verdict: "send_back" }];
+    rig.world.models["file_review"] = [{ findings: [{ file: "no/such.ts", quote: "x", problem: "made up", change: "Undo it." }], verdict: "send_back" }];
     rig.tirion.script([good]);
     expect(await rig.run()).toBe(0);
     expect(rounds(rig.log())).toEqual([]);
     expect(rig.log()).toContain("1 dropped because the quote is not in the file");
+  });
+
+  const praise = { file: APP, quote: "export const column = 'b';", problem: "the backfill can resume" };
+  it.each([
+    ["a finding without a change", { findings: [praise], verdict: "pass" }, /Invalid input for file_review: .*change/],
+    ["a finding with a blank change", { findings: [{ ...praise, change: " " }], verdict: "pass" }, /Invalid input for file_review: .*change/],
+    ["send_back without a finding", { findings: [], verdict: "send_back" }, /the review is refused: the verdict is send_back, but there is no finding/],
+  ])("refuses %s, tells the Skeptic why and takes its next filing", async (_what, refused, why) => {
+    const rig = openNightRig();
+    rig.world.models["file_review"] = [refused, { findings: [], verdict: "pass" }];
+    rig.tirion.script([good]);
+    expect(await rig.run()).toBe(0);
+    expect(shownTo(rig.world, "file_review")).toMatch(why);
+    expect(rig.evidence("review-1")).toMatchObject({ verdict: "pass", sentBack: false, findings: [], dropped: [] });
   });
 
   it("refuses a plan that quotes or names what is not there, and tells the Scout why", async () => {

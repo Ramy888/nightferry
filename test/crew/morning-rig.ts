@@ -33,7 +33,7 @@ export const judgedAs = (target: string, sha: string, reasons: string[], blocked
 export interface RoundGiven {
   sha: string;
   reasons?: string[];
-  findings?: { file: string; quote: string; problem: string }[];
+  findings?: { file: string; quote: string; problem: string; change?: string }[];
   sentBack?: boolean;
   gate?: "passed" | "failed";
   contracts?: { file: string; drops: string[] }[];
