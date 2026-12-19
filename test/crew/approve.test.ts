@@ -276,6 +276,7 @@ describe("decide: commands", () => {
     const w = world();
     expect(decide(shell(`cd ${w.root} && npm test`), w.policy)).toEqual(ALLOW);
     expect(decide(shell(`cd ${w.root}/ && npm test 2>&1 | tail -5`), w.policy)).toEqual(ALLOW);
+    expect(decide(shell(`cd ${w.root}/// && npm test`), w.policy)).toEqual(ALLOW);
     expect(decide(shell(`cd ${w.root} && npm run typecheck && npm test`), w.policy)).toEqual(ALLOW);
   });
 
