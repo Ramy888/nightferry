@@ -30,11 +30,12 @@ Behaviour, names, SQL and comments are upstream's. Only what it takes to run her
 - `src/certificate-profile-types.ts` and `src/enrollment-config-types.ts` hold the types those use.
 - `migrations/20251021112356_add-certificate-auto-renewal.ts` is upstream's, with the imports above.
 
-`migrations/20251020000000_base.ts`, `migrate.ts`, `ids.ts`, `seed.ts` and `writers.ts` are this project's, not
-upstream's. The base creates the tables as they stand just before the upstream migration: every column, constraint and
+`migrations/20251020000000_base.ts`, `migrate.ts`, `ids.ts`, `seed.ts`, `writers.ts` and `target.ts` are this project's,
+not upstream's. The base creates the tables as they stand just before the upstream migration: every column, constraint and
 index of `certificates` and `pki_api_enrollment_configs`, and only the columns the slice and its foreign keys use in
 the parent tables. `migrate.ts` runs the migrations with Knex through `../migrate.ts`, `seed.ts` fills the tables, and
 `writers.ts` lists the writes the app issues at the first commit: issuing and revoking a certificate, and creating and
-updating an API enrollment config.
+updating an API enrollment config. It also lists, as `nextCertificateWriters`, the same writes at the second commit and
+the one that sets a certificate's renewal. `target.ts` tells the judge (`src/judge/`) which migration to judge and how.
 
 Everything else in Infisical is left out.
