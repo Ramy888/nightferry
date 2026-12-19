@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url";
 
-import { knex } from "knex";
+import knex from "knex";
 
 const directory = fileURLToPath(new URL("./migrations", import.meta.url));
 
