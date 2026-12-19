@@ -1,7 +1,7 @@
 import type { Knex } from "knex";
-import { describe } from "vitest";
+import { afterAll, beforeAll, describe, it } from "vitest";
 import { certificateOrderId } from "../../target/certificate-order-id/target.ts";
-import { filled, on, testSlice } from "./slice-contract.ts";
+import { filled, on, sliceChecks } from "./slice-contract.ts";
 
 const ISSUED = filled(
   ...["caId", "caCertId", "certificateTemplateId", "status", "friendlyName", "commonName", "altNames", "serialNumber", "notBefore"],
@@ -18,7 +18,7 @@ const running = (db: Knex) => [
 ];
 
 describe("certificate-order-id", () => {
-  testSlice(certificateOrderId, {
+  const { prepare, cleanUp, checks } = sliceChecks(certificateOrderId, {
     rows: 1000,
     oldQueries: running,
     newQueries: (db) => [
@@ -43,4 +43,8 @@ describe("certificate-order-id", () => {
       "one order for all": `UPDATE certificates SET "orderId" = '00000000-0000-0000-0000-000000000000'`,
     },
   });
+
+  beforeAll(prepare);
+  afterAll(cleanUp);
+  for (const { name, check } of checks) it(name, check);
 });

@@ -3,6 +3,7 @@ import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } f
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { targets } from "../../target/targets.ts";
+import { FIXTURE_GIT_ENV } from "../git-env.ts";
 import { asAdmin, dropDatabase } from "../rehearsal/support.ts";
 
 export { adminUrl, urlFor, withClient } from "../rehearsal/support.ts";
@@ -50,7 +51,12 @@ export function fixture(name: string, files: Record<string, string> = {}): Fixtu
   mkdirSync(root, { recursive: true });
   for (const folder of ["target", "src"]) cpSync(join(REPOSITORY, folder), join(root, folder), { recursive: true });
   const git = (...args: string[]) =>
-    execFileSync("git", ["-c", "user.name=test", "-c", "user.email=test@example.com", ...args], { cwd: root, encoding: "utf8", stdio: "pipe" }).trim();
+    execFileSync("git", ["-c", "user.name=test", "-c", "user.email=test@example.com", ...args], {
+      cwd: root,
+      env: { ...process.env, ...FIXTURE_GIT_ENV },
+      encoding: "utf8",
+      stdio: "pipe",
+    }).trim();
   const write = (changed: Record<string, string>) => {
     for (const [file, text] of Object.entries(changed)) writeFileSync(join(root, file), text);
   };

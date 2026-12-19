@@ -1,7 +1,7 @@
 import type { Knex } from "knex";
-import { describe } from "vitest";
+import { afterAll, beforeAll, describe, it } from "vitest";
 import { tokenSubOrganization } from "../../target/token-sub-organization/target.ts";
-import { filled, on, testSlice } from "./slice-contract.ts";
+import { filled, on, sliceChecks } from "./slice-contract.ts";
 
 const TOKENS = "identity_access_tokens";
 const LOGIN = filled(
@@ -16,7 +16,7 @@ const queries = (organization: string) => (db: Knex) => [
 ];
 
 describe("token-sub-organization", () => {
-  testSlice(tokenSubOrganization, {
+  const { prepare, cleanUp, checks } = sliceChecks(tokenSubOrganization, {
     rows: 1000,
     oldQueries: queries("scopeOrgId"),
     newQueries: queries("subOrganizationId"),
@@ -35,4 +35,8 @@ describe("token-sub-organization", () => {
       "deleted tokens": `DELETE FROM identity_access_tokens WHERE "accessTokenNumUses" = 7`,
     },
   });
+
+  beforeAll(prepare);
+  afterAll(cleanUp);
+  for (const { name, check } of checks) it(name, check);
 });

@@ -1,7 +1,7 @@
 import type { Knex } from "knex";
-import { describe } from "vitest";
+import { afterAll, beforeAll, describe, it } from "vitest";
 import { tokenAuthMethod } from "../../target/token-auth-method/target.ts";
-import { filled, on, testSlice } from "./slice-contract.ts";
+import { filled, on, sliceChecks } from "./slice-contract.ts";
 
 const TOKENS = "identity_access_tokens";
 const LOGIN = filled(
@@ -13,7 +13,7 @@ const updates = (db: Knex) =>
   ["accessTokenLastRenewedAt", "isAccessTokenRevoked"].map((column) => on(db, TOKENS).where({ id: 1 }).update(filled(column)));
 
 describe("token-auth-method", () => {
-  testSlice(tokenAuthMethod, {
+  const { prepare, cleanUp, checks } = sliceChecks(tokenAuthMethod, {
     rows: 1000,
     oldQueries: (db) => [on(db, TOKENS).insert(LOGIN), ...updates(db)],
     newQueries: (db) => [on(db, TOKENS).insert({ ...LOGIN, authMethod: 1 }), ...updates(db)],
@@ -39,4 +39,8 @@ describe("token-auth-method", () => {
       "deleted tokens": `DELETE FROM identity_access_tokens WHERE "authMethod" = 'kubernetes-auth'`,
     },
   });
+
+  beforeAll(prepare);
+  afterAll(cleanUp);
+  for (const { name, check } of checks) it(name, check);
 });

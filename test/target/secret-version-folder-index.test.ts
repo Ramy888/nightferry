@@ -1,10 +1,10 @@
-import { describe } from "vitest";
+import { afterAll, beforeAll, describe, it } from "vitest";
 import { secretVersionFolderIndex } from "../../target/secret-version-folder-index/target.ts";
 import { secretQueries, secretShapes } from "./secret-version-shapes.ts";
-import { testSlice } from "./slice-contract.ts";
+import { sliceChecks } from "./slice-contract.ts";
 
 describe("secret-version-folder-index", () => {
-  testSlice(secretVersionFolderIndex, {
+  const { prepare, cleanUp, checks } = sliceChecks(secretVersionFolderIndex, {
     rows: 1000,
     oldQueries: (db) => secretQueries(db),
     newQueries: (db) => secretQueries(db),
@@ -15,4 +15,8 @@ describe("secret-version-folder-index", () => {
       "deleted versions": `DELETE FROM secret_versions_v2 WHERE version = 1`,
     },
   });
+
+  beforeAll(prepare);
+  afterAll(cleanUp);
+  for (const { name, check } of checks) it(name, check);
 });

@@ -1,15 +1,15 @@
 import { createHash } from "node:crypto";
 import { close, connect } from "../src/rehearsal/db.ts";
 
-/** The id a seed gives row number `n` of a kind: its md5 as a uuid, so a writer names a row without a lookup. */
-export const idOf = (kind: string, n: number): string =>
-  createHash("md5")
-    .update(`${kind}-${n}`)
-    .digest("hex")
-    .replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, "$1-$2-$3-$4-$5");
+/** The id a seed gives row number `n` of a kind: the start of its SHA-256 as a uuid, so a writer names a row without a lookup. */
+export function idOf(kind: string, n: number): string {
+  const hex = createHash("sha256").update(`${kind}-${n}`).digest("hex");
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20, 32)].join("-");
+}
 
 /** The same id as SQL, for a column of numbers. */
-export const idSql = (kind: string, expression: string): string => `(md5('${kind}-' || (${expression}))::uuid)`;
+export const idSql = (kind: string, expression: string): string =>
+  `(left(encode(sha256(convert_to('${kind}-' || (${expression}), 'UTF8')), 'hex'), 32)::uuid)`;
 
 /** The insert of `$1` rows into a table, with the SQL that fills each column of row number `g`. */
 export const insertRows = (table: string, values: Record<string, string>): string =>

@@ -1,7 +1,7 @@
 import type { Knex } from "knex";
-import { describe } from "vitest";
+import { afterAll, beforeAll, describe, it } from "vitest";
 import { certificateProject } from "../../target/certificate-project/target.ts";
-import { filled, on, testSlice } from "./slice-contract.ts";
+import { filled, on, sliceChecks } from "./slice-contract.ts";
 
 const IMPORTED = filled(
   ...["status", "friendlyName", "commonName", "altNames", "serialNumber", "notBefore", "notAfter", "keyUsages", "extendedKeyUsages"],
@@ -15,7 +15,7 @@ const revoke = (db: Knex) =>
     .update(filled("status", "revokedAt", "revocationReason"));
 
 describe("certificate-project", () => {
-  testSlice(certificateProject, {
+  const { prepare, cleanUp, checks } = sliceChecks(certificateProject, {
     rows: 1000,
     oldQueries: (db) => [insert(db, ISSUED), revoke(db)],
     newQueries: (db) => [insert(db, { ...ISSUED, projectId: 1 }), insert(db, { ...IMPORTED, projectId: 1 }), revoke(db)],
@@ -31,4 +31,8 @@ describe("certificate-project", () => {
       "one project for all": `UPDATE certificates SET "projectId" = (SELECT min(id) FROM projects)`,
     },
   });
+
+  beforeAll(prepare);
+  afterAll(cleanUp);
+  for (const { name, check } of checks) it(name, check);
 });

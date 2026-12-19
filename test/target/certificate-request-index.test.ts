@@ -1,7 +1,7 @@
 import type { Knex } from "knex";
-import { describe } from "vitest";
+import { afterAll, beforeAll, describe, it } from "vitest";
 import { certificateRequestIndex } from "../../target/certificate-request-index/target.ts";
-import { filled, on, testSlice } from "./slice-contract.ts";
+import { filled, on, sliceChecks } from "./slice-contract.ts";
 
 const REQUESTS = "certificate_requests";
 const CREATED = filled(
@@ -21,7 +21,7 @@ const failedBuild = (table: string) =>
   `UPDATE pg_index SET indisvalid = false WHERE indrelid = '${table}'::regclass AND NOT indisprimary`;
 
 describe("certificate-request-index", () => {
-  testSlice(certificateRequestIndex, {
+  const { prepare, cleanUp, checks } = sliceChecks(certificateRequestIndex, {
     rows: 1000,
     oldQueries: queries,
     newQueries: queries,
@@ -45,4 +45,8 @@ describe("certificate-request-index", () => {
       "deleted certificates": `DELETE FROM certificates WHERE status = 'revoked'`,
     },
   });
+
+  beforeAll(prepare);
+  afterAll(cleanUp);
+  for (const { name, check } of checks) it(name, check);
 });

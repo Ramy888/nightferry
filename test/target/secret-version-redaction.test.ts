@@ -1,7 +1,7 @@
 import type { Knex } from "knex";
-import { describe } from "vitest";
+import { afterAll, beforeAll, describe, it } from "vitest";
 import { secretVersionRedaction } from "../../target/secret-version-redaction/target.ts";
-import { filled, on, testSlice } from "./slice-contract.ts";
+import { filled, on, sliceChecks } from "./slice-contract.ts";
 
 const VERSIONS = "secret_versions_v2";
 const VERSION = filled(
@@ -19,7 +19,7 @@ const running = (db: Knex) => [
 ];
 
 describe("secret-version-redaction", () => {
-  testSlice(secretVersionRedaction, {
+  const { prepare, cleanUp, checks } = sliceChecks(secretVersionRedaction, {
     rows: 1000,
     oldQueries: running,
     newQueries: (db) => [
@@ -41,4 +41,8 @@ describe("secret-version-redaction", () => {
       "versions that are their own parent": `UPDATE secret_versions_v2 SET "parentVersionId" = id WHERE version = 2`,
     },
   });
+
+  beforeAll(prepare);
+  afterAll(cleanUp);
+  for (const { name, check } of checks) it(name, check);
 });

@@ -1,10 +1,10 @@
-import { describe } from "vitest";
+import { afterAll, beforeAll, describe, it } from "vitest";
 import { secretVersionActor } from "../../target/secret-version-actor/target.ts";
 import { CREATED, insertVersion, secretQueries, secretShapes } from "./secret-version-shapes.ts";
-import { filled, testSlice } from "./slice-contract.ts";
+import { filled, sliceChecks } from "./slice-contract.ts";
 
 describe("secret-version-actor", () => {
-  testSlice(secretVersionActor, {
+  const { prepare, cleanUp, checks } = sliceChecks(secretVersionActor, {
     rows: 1000,
     oldQueries: (db) => secretQueries(db),
     newQueries: (db) => [
@@ -19,4 +19,8 @@ describe("secret-version-actor", () => {
       "old versions given to the platform": `UPDATE secret_versions_v2 SET "actorType" = 'platform' WHERE "actorType" IS NULL`,
     },
   });
+
+  beforeAll(prepare);
+  afterAll(cleanUp);
+  for (const { name, check } of checks) it(name, check);
 });
