@@ -75,7 +75,8 @@ interface Ended {
 }
 
 const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
-const DROPPED = /provider stream failed/i;
+/** What Tirion prints when the provider's connection dropped, which can pass. */
+export const DROPPED = /provider stream failed/i;
 const TIMED_OUT = /time(d)?[ _-]?out/i;
 const HOST = /^[A-Za-z0-9*][A-Za-z0-9.*-]*$/;
 const GONE_POLLS = 100;

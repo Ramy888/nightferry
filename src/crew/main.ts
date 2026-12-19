@@ -116,7 +116,7 @@ const unitsOf = ({ night, targets }: CrewOptions) =>
 
 async function rehearseAll(options: CrewOptions, env: NodeJS.ProcessEnv, settings: NightSettings): Promise<number> {
   const { repo, childEnv, projectKey, log, gh, tirion } = options;
-  const ready = await (settings.check ?? preflight)({ repo, env, childEnv, projectKey, log, gh, tirion: tirion?.command });
+  const ready = await (settings.check ?? preflight)({ repo, env, childEnv, projectKey, log, gh, tirion });
   if (!ready) throw new Error("a first check failed");
   const folder = nightFolder(repo, options.night);
   mkdirSync(folder, { recursive: true });

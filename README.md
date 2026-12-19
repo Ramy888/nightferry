@@ -63,8 +63,10 @@ These go in the environment or in `.env`, which git ignores:
 | `NIGHTFERRY_DATABASE_URL` | The Postgres where copies are made, migrated and measured. The role must be able to create and drop databases |
 | `NIGHTFERRY_TEST_DATABASE_URL` | The Postgres that the project's tests use, which every rewrite must pass |
 | `NVIDIA_API_KEY` | The models of the Scout, Rewriter, Skeptic and Reporter |
+| `TIRION_BUILD_PROVIDER_PROFILE` | The provider profile Tirion uses. Not needed when Tirion's own settings name one |
+| `TIRION_BUILD_BASE_MODEL` | The model Tirion uses with that profile. Not needed when Tirion's own settings name one |
 
-Use a Postgres that holds nothing you need. You also need `gh`, logged in to an account that may push to `origin`, and `tirion`, with access to a model in its own settings: keys in the environment are not passed on to it. [First checks](src/crew/preflight.ts) look at Node, Postgres, both programs, GitHub's login, that the model key is set and that SonarQube's project can be read, and start nothing if one fails. They do not try the models or Tirion's own login.
+Use a Postgres that holds nothing you need. You also need `gh`, logged in to an account that may push to `origin`, and `tirion`, with access to a model through its own settings or the two `TIRION_BUILD_` variables: keys in the environment are not passed on to it. [First checks](src/crew/preflight.ts) look at Node, Postgres, both programs, GitHub's login, that the model key is set and that SonarQube's project can be read, and start nothing if one fails. When all of that is well, they send one small request through Tirion, started as for a rewrite, to see that its provider works. They do not try the crew's own models.
 
 Even without `--merge`, a rewrite that passes the rehearsal and the review is pushed to `night/<night>-<target>` and gets a pull request, because the quality gate judges pull requests.
 
@@ -108,7 +110,7 @@ The [models](src/crew/models.ts), in fallback order:
 2. `nvidia/nemotron-3.5-super-vl-120b-a12b`
 3. `nvidia/nemotron-3.5-lightning-30b-a3b`
 
-A model that is busy or out of reach is asked again for about ten minutes before the next one takes over. A refused key does not fall back. Tirion uses the model of its own settings.
+A model that is busy or out of reach is asked again for about ten minutes before the next one takes over. A refused key does not fall back. Tirion uses the model of its own settings, or the one its variables name.
 
 ## What it will not do
 

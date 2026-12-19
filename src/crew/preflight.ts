@@ -5,6 +5,8 @@ import { run, withRetry } from "./process.ts";
 import { requireGhLogin } from "./repo.ts";
 import type { GhTools } from "./repo.ts";
 import { messageOf } from "./text.ts";
+import { requireTirion } from "./tirion-check.ts";
+import type { TirionTools } from "./tirion-check.ts";
 
 export interface PreflightOptions {
   repo: string;
@@ -13,7 +15,7 @@ export interface PreflightOptions {
   projectKey: string;
   log: NightLog;
   gh: GhTools;
-  tirion?: string;
+  tirion?: TirionTools;
   fetch?: FetchLike;
   nodeVersion?: string;
 }
@@ -77,11 +79,13 @@ export async function preflight(options: PreflightOptions): Promise<boolean> {
   const checks: FirstCheck[] = [
     ["Node", async () => requireNode(options.nodeVersion ?? process.versions.node)],
     ["Postgres", () => requireDatabase(env)],
-    ["tirion", () => requireProgram(options.tirion ?? "tirion", options.repo, options.childEnv)],
+    ["tirion", () => requireProgram(options.tirion?.command ?? "tirion", options.repo, options.childEnv)],
     ["gh", () => requireProgram(options.gh.gh ?? "gh", options.repo, options.gh.env)],
     ["gh login", () => requireGhLogin({ ...options.gh, repo: options.repo }).then(() => "accepted by GitHub")],
     ["model key", async () => requireKey(env)],
     ["quality gate", () => requireGate(options)],
+    // Last, because it is the only one that costs a model request.
+    ["Tirion's provider", () => requireTirion(options)],
   ];
   for (const [what, check] of checks) {
     try {
