@@ -28,7 +28,7 @@ Behaviour, names, SQL and comments are upstream's. Only what it takes to run her
 - `src/certificate-profile-service.ts` has only what turns a profile's `apiConfig` into the DAL calls of
   `createProfile` and `updateProfile`; `src/certificate-profile-schemas.ts` has the zod schema for `apiConfig`.
 - `src/certificate-profile-types.ts` and `src/enrollment-config-types.ts` hold the types those use.
-- `migrations/20251021112356_add-certificate-auto-renewal.ts` is upstream's, with the imports above.
+- `migrations/20251021112356_add-certificate-auto-renewal.ts` is a rewrite of upstream's, see below.
 
 `migrations/20251020000000_base.ts`, `migrate.ts`, `ids.ts`, `seed.ts`, `writers.ts` and `target.ts` are this project's,
 not upstream's. The base creates the tables as they stand just before the upstream migration: every column, constraint and
@@ -39,3 +39,26 @@ updating an API enrollment config. It also lists, as `nextCertificateWriters`, t
 the one that sets a certificate's renewal. `target.ts` tells the judge (`src/judge/`) which migration to judge and how.
 
 Everything else in Infisical is left out.
+
+## The migration, rewritten to run under traffic
+
+Upstream renames `autoRenewDays` to `renewBeforeDays`, which breaks the running release, and adds the columns, keys and
+indexes of `certificates` under one lock, which blocks issuing and revoking. The rewrite delivers the same columns, keys
+and indexes differently:
+
+- `pki_api_enrollment_configs` has both columns. The trigger `trg_sync_config_auto_renew_days` copies whichever one a
+  release writes to the other, and the existing rows are filled in batches. Filling a row leaves its `updatedAt` alone.
+- `certificates` gets its columns in one short step. The foreign keys are added `NOT VALID` and validated separately, and
+  the indexes are built `CONCURRENTLY`.
+- `online.ts` gives up on a strong lock after 100 ms and tries again after a pause, so writes do not queue for long.
+- The migration does not run in a transaction. When it is interrupted, run it again: every step can be repeated. If the
+  process was killed, Knex's own migration lock is still set; release it first with `knex migrate:unlock`.
+- It needs Knex to be configured with a connection URL, because the backfill and the index builds open connections of
+  their own. The backfill records its progress in the table `nightferry_backfill`.
+
+The app code in `src/` now reads and writes `renewBeforeDays`, also in the `apiConfig` a client sends, and its types have
+the new columns of `certificates`. The limit of 1 to 365 days is unchanged.
+
+`contract/20251021112357_drop-auto-renew-days.ts` drops `autoRenewDays` and the trigger. Nothing runs it: a person signs
+it and runs it once no running release uses the old column. It cannot be rolled back. Rolling back the migration itself
+keeps `autoRenewDays` but removes the columns the next release writes, so it is only for when that release no longer runs.
