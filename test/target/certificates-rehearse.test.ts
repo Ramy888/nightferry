@@ -20,7 +20,7 @@ afterAll(async () => {
 });
 
 describe("rehearse the certificates", () => {
-  it("rehearses the migrations after the base on 2,000 seeded rows, through which issuing and revoking go on", async () => {
+  it("rehearses the migrations after the base on 2,000 seeded rows, through which every write goes on", async () => {
     const result = await rehearse({
       adminUrl: adminUrl(),
       template: TEMPLATE,
@@ -35,7 +35,7 @@ describe("rehearse the certificates", () => {
     for (const stats of Object.values(result.writers)) {
       expect(stats.attempts).toBeGreaterThan(0);
     }
-    expect(result.writerErrors).not.toHaveProperty("issue-certificate");
-    expect(result.writerErrors).not.toHaveProperty("revoke-certificate");
+    expect(result.writerErrors).toEqual({});
+    expect(result.rewrittenTables).toEqual([]);
   });
 });

@@ -6,7 +6,7 @@ import { seed } from "../../target/certificates/seed.ts";
 import { apiEnrollmentConfigDALFactory } from "../../target/certificates/src/api-enrollment-config-dal.ts";
 import { certificateDALFactory } from "../../target/certificates/src/certificate-dal.ts";
 import { dbClient } from "../../target/certificates/src/support.ts";
-import { certificateWriters } from "../../target/certificates/writers.ts";
+import { certificateWriters, nextCertificateWriters } from "../../target/certificates/writers.ts";
 import { CERT_MIGRATIONS, dropTargetDatabase, freshDatabase, withClient } from "./support.ts";
 
 const DATABASE = "nf_test_cert_writers";
@@ -104,13 +104,15 @@ describe("certificate writers", () => {
     expect(rows[0]?.revokedAt).toBeInstanceOf(Date);
   });
 
-  it("send the SQL Knex generates from the DAL", async () => {
+  it("send the SQL Knex generates from the DAL, and for the config writes the DAL had before the migration", async () => {
     const db = knex({ client: "pg", connection: url });
     const sent: string[] = [];
     db.on("query", (query: { sql: string }) => sent.push(query.sql));
     try {
       const certificates = certificateDALFactory(dbClient(db));
-      const configs = apiEnrollmentConfigDALFactory(dbClient(db));
+      // The DAL's row types are the next release's, which no longer has autoRenewDays.
+      const untyped = (table: string) => db(table);
+      const configs = () => untyped("pki_api_enrollment_configs");
       const issued = writer("issue-certificate").params!(7);
       const revoked = writer("revoke-certificate").params!(7);
 
@@ -133,8 +135,8 @@ describe("certificate writers", () => {
         { id: revoked[3] as string },
         { status: "revoked", revokedAt: new Date(), revocationReason: 0 },
       );
-      const created = await configs.create({ autoRenew: true, autoRenewDays: 30 });
-      await configs.updateById(created!.id, { autoRenew: true, autoRenewDays: 30 });
+      const [created] = await configs().insert({ autoRenew: true, autoRenewDays: 30 }).returning("*");
+      await configs().where({ id: created.id }).update({ autoRenew: true, autoRenewDays: 30 }).returning("*");
 
       expect(sent).toEqual(certificateWriters.map((w) => w.sql));
     } finally {
@@ -142,10 +144,30 @@ describe("certificate writers", () => {
     }
   });
 
-  // What becomes of the config writes is for the judge to say: upstream's rename breaks them, a safe rewrite does not.
-  it("still issue and revoke after the last migration", async () => {
+  it("all still succeed after the last migration", async () => {
     await migrateTo(url, "latest");
 
-    expect(await runOnce(3)).toMatchObject({ "issue-certificate": 1, "revoke-certificate": 1 });
+    expect(await runOnce(3)).toEqual({
+      "issue-certificate": 1,
+      "revoke-certificate": 1,
+      "create-api-config": 1,
+      "update-api-config": 1,
+    });
+  });
+
+  it("of the next release send the config SQL Knex generates from the DAL", async () => {
+    const db = knex({ client: "pg", connection: url });
+    const sent: string[] = [];
+    db.on("query", (query: { sql: string }) => sent.push(query.sql));
+    try {
+      const configs = apiEnrollmentConfigDALFactory(dbClient(db));
+      const created = await configs.create({ autoRenew: true, renewBeforeDays: 20 });
+      await configs.updateById(created!.id, { autoRenew: true, renewBeforeDays: 25 });
+
+      const expected = nextCertificateWriters.filter(({ name }) => name.endsWith("-api-config"));
+      expect(sent).toEqual(expected.map(({ sql }) => sql));
+    } finally {
+      await db.destroy();
+    }
   });
 });

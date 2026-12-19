@@ -28,7 +28,9 @@ Behaviour, names, SQL and comments are upstream's. Only what it takes to run her
 - `src/certificate-profile-service.ts` has only what turns a profile's `apiConfig` into the DAL calls of
   `createProfile` and `updateProfile`; `src/certificate-profile-schemas.ts` has the zod schema for `apiConfig`.
 - `src/certificate-profile-types.ts` and `src/enrollment-config-types.ts` hold the types those use.
-- `migrations/20251021112356_add-certificate-auto-renewal.ts` is upstream's, with the imports above.
+- `migrations/20251021112356_add-certificate-auto-renewal.ts` is rewritten to run under traffic, see below.
+- The types, schemas, DALs and service code use `renewBeforeDays` where the first commit has `autoRenewDays`, and the
+  certificate row type has the six renewal columns, as at the second commit. `apiConfig` still allows 1 to 365 days.
 
 `migrations/20251020000000_base.ts`, `migrate.ts`, `ids.ts`, `seed.ts`, `writers.ts` and `target.ts` are this project's,
 not upstream's. The base creates the tables as they stand just before the upstream migration: every column, constraint and
@@ -39,3 +41,29 @@ updating an API enrollment config. It also lists, as `nextCertificateWriters`, t
 the one that sets a certificate's renewal. `target.ts` tells the judge (`src/judge/`) which migration to judge and how.
 
 Everything else in Infisical is left out.
+
+## The auto-renewal migration
+
+Upstream renames `pki_api_enrollment_configs.autoRenewDays` to `renewBeforeDays`, which breaks the running release, and
+builds indexes and foreign keys on `certificates` while holding a lock that blocks every write. The rewrite delivers the
+same columns, indexes and foreign keys, under the same names, next to the old column:
+
+1. It adds `renewBeforeDays` to the configs and a trigger, `sync_renew_before_days`, that copies whichever of the two
+   columns a release writes to the other.
+2. It fills `renewBeforeDays` for the existing configs in batches, without changing their `updatedAt`. While this runs, a
+   save that changes nothing in a config not filled yet can leave its `updatedAt` as it was too.
+3. It adds the six nullable columns to `certificates`, builds the three indexes `CONCURRENTLY`, and adds the two foreign
+   keys as `NOT VALID` before it validates them.
+
+A statement that needs a strong lock waits at most 100 ms for it and is tried up to 50 times, so writes do not queue
+behind it. The migration runs outside a transaction; when it fails or is interrupted, run it again. If the process was
+killed, Knex's own migration lock has to be released first (`knex migrate:unlock`).
+
+Rolling back drops nothing: the old release works with the new columns, and they may hold data.
+
+The order of a deployment:
+
+1. Run the migration. The running release goes on writing `autoRenewDays`.
+2. Deploy the code in `src/`, which needs `renewBeforeDays` to exist. Both releases may run together.
+3. Once the old release is gone for good, a person signs and runs `contract/20251121000000_drop-auto-renew-days.ts`. It
+   drops the trigger and `autoRenewDays`, which cannot be undone. Nothing runs it automatically.

@@ -26,6 +26,7 @@ beforeAll(async () => {
   url = await freshDatabase(DATABASE);
   await migrateTo(url, CERT_MIGRATIONS.base);
   await seed(url, 200);
+  await migrateTo(url, "latest");
   db = knex({ client: "pg", connection: url });
 });
 
@@ -178,20 +179,20 @@ describe("certificate DAL", () => {
 describe("API enrollment config DAL", () => {
   it("creates, reads, updates and deletes a config", async () => {
     const dal = configs();
-    const created = await dal.create({ autoRenew: true, autoRenewDays: 21 });
-    expect(created).toMatchObject({ autoRenew: true, autoRenewDays: 21 });
+    const created = await dal.create({ autoRenew: true, renewBeforeDays: 21 });
+    expect(created).toMatchObject({ autoRenew: true, renewBeforeDays: 21 });
 
-    expect(await dal.findById(created!.id)).toMatchObject({ autoRenewDays: 21 });
-    const updated = await dal.updateById(created!.id, { autoRenew: false, autoRenewDays: 45 });
-    expect(updated).toMatchObject({ autoRenew: false, autoRenewDays: 45 });
+    expect(await dal.findById(created!.id)).toMatchObject({ renewBeforeDays: 21 });
+    const updated = await dal.updateById(created!.id, { autoRenew: false, renewBeforeDays: 45 });
+    expect(updated).toMatchObject({ autoRenew: false, renewBeforeDays: 45 });
     expect(await dal.deleteById(created!.id)).toMatchObject({ id: created!.id });
     expect(await dal.findById(created!.id)).toBeUndefined();
   });
 
-  it("defaults autoRenew to false and autoRenewDays to null", async () => {
+  it("defaults autoRenew to false and renewBeforeDays to null", async () => {
     const created = await configs().create({});
 
-    expect(created).toMatchObject({ autoRenew: false, autoRenewDays: null });
+    expect(created).toMatchObject({ autoRenew: false, renewBeforeDays: null });
   });
 
   it("counts the profiles that use a config", async () => {
@@ -205,7 +206,7 @@ describe("API enrollment config DAL", () => {
     const dal = configs();
 
     await expect(dal.findById("x")).rejects.toThrow(DatabaseError);
-    await expect(dal.create({ autoRenewDays: "x" as never })).rejects.toThrow(DatabaseError);
+    await expect(dal.create({ renewBeforeDays: "x" as never })).rejects.toThrow(DatabaseError);
     await expect(dal.updateById("x", {})).rejects.toThrow(DatabaseError);
     await expect(dal.deleteById("x")).rejects.toThrow(DatabaseError);
     await expect(dal.isConfigInUse("x")).rejects.toThrow(DatabaseError);
@@ -227,7 +228,7 @@ describe("certificate profile DAL", () => {
       id: idOf("profile", 2),
       projectId: idOf("project", 3),
       slug: "api-profile-2",
-      apiConfig: { id: idOf("config", 2), autoRenew: true, autoRenewDays: 14 },
+      apiConfig: { id: idOf("config", 2), autoRenew: true, renewBeforeDays: 14 },
       certificateAuthority: {
         id: idOf("authority", 3),
         projectId: idOf("project", 3),
@@ -240,7 +241,7 @@ describe("certificate profile DAL", () => {
   it("reports autoRenew false and no days for a config that does not renew", async () => {
     const found = await profiles().findByIdWithConfigs(idOf("profile", 1));
 
-    expect(found?.apiConfig).toEqual({ id: idOf("config", 1), autoRenew: false, autoRenewDays: undefined });
+    expect(found?.apiConfig).toEqual({ id: idOf("config", 1), autoRenew: false, renewBeforeDays: undefined });
   });
 
   it("leaves out the authority and config a profile does not have", async () => {
@@ -268,9 +269,9 @@ describe("certificate profile DAL", () => {
 
 describe("certificate profile functions", () => {
   it("creates the API config a profile will point at", async () => {
-    const id = await createApiConfig(configs(), { autoRenew: true, autoRenewDays: 10 });
+    const id = await createApiConfig(configs(), { autoRenew: true, renewBeforeDays: 10 });
 
-    expect(await configs().findById(id)).toMatchObject({ autoRenew: true, autoRenewDays: 10 });
+    expect(await configs().findById(id)).toMatchObject({ autoRenew: true, renewBeforeDays: 10 });
   });
 
   it("creates it inside the profile's transaction", async () => {
@@ -285,9 +286,9 @@ describe("certificate profile functions", () => {
   });
 
   it("updates the config of the existing profile", async () => {
-    await updateApiConfig(configs(), { apiConfigId: idOf("config", 4) }, { autoRenew: true, autoRenewDays: 90 });
+    await updateApiConfig(configs(), { apiConfigId: idOf("config", 4) }, { autoRenew: true, renewBeforeDays: 90 });
 
-    expect(await configs().findById(idOf("config", 4))).toMatchObject({ autoRenew: true, autoRenewDays: 90 });
+    expect(await configs().findById(idOf("config", 4))).toMatchObject({ autoRenew: true, renewBeforeDays: 90 });
   });
 
   it("changes nothing without an apiConfig or a config to update", async () => {
@@ -302,12 +303,12 @@ describe("certificate profile functions", () => {
   it("validates the apiConfig of a profile", () => {
     expect(apiConfigSchema.parse(undefined)).toBeUndefined();
     expect(apiConfigSchema.parse({})).toEqual({ autoRenew: false });
-    expect(apiConfigSchema.parse({ autoRenew: true, autoRenewDays: 365 })).toEqual({
+    expect(apiConfigSchema.parse({ autoRenew: true, renewBeforeDays: 365 })).toEqual({
       autoRenew: true,
-      autoRenewDays: 365,
+      renewBeforeDays: 365,
     });
-    expect(apiConfigSchema.safeParse({ autoRenewDays: 0 }).success).toBe(false);
-    expect(apiConfigSchema.safeParse({ autoRenewDays: 366 }).success).toBe(false);
+    expect(apiConfigSchema.safeParse({ renewBeforeDays: 0 }).success).toBe(false);
+    expect(apiConfigSchema.safeParse({ renewBeforeDays: 366 }).success).toBe(false);
     expect(apiConfigSchema.safeParse({ autoRenew: "yes" }).success).toBe(false);
   });
 });
