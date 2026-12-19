@@ -5,9 +5,9 @@ import type { DurableRunRecord } from "@future-agi/omega-core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { openNightLog } from "../../src/night/log.ts";
 import { isInterrupted, runNight } from "../../src/night/night.ts";
-import type { NightOptions, Stage } from "../../src/night/night.ts";
-import { openRig, unit } from "./support.ts";
-import type { Rig } from "./support.ts";
+import type { Check, NightOptions, Stage } from "../../src/night/night.ts";
+import { openRig, roundStages, unit } from "./support.ts";
+import type { Rig, Verdict } from "./support.ts";
 
 const PLAN = 0;
 const REHEARSE = 1;
@@ -138,7 +138,7 @@ describe("runNight", () => {
           check: async (u) =>
             u.id === "unit-1"
               ? { state: "waiting" as const, reason: "needs a signed destructive step" }
-              : rig.stages[REHEARSE]!.check(u),
+              : rig.stages[REHEARSE]!.check(u, 1),
         },
         rig.stages[2]!,
       ] satisfies Stage[];
@@ -163,7 +163,7 @@ describe("runNight", () => {
       const stages = only(PLAN, {
         check: async (u) => {
           calls.push("check");
-          return rig.stages[PLAN]!.check(u);
+          return rig.stages[PLAN]!.check(u, 1);
         },
         recover: async () => {
           calls.push("recover");
@@ -189,7 +189,7 @@ describe("runNight", () => {
       const stages = only(PLAN, {
         check: async (u) => {
           calls.push("check");
-          return rig.stages[PLAN]!.check(u);
+          return rig.stages[PLAN]!.check(u, 1);
         },
         recover: async () => {
           calls.push("recover");
@@ -298,7 +298,7 @@ describe("runNight", () => {
           ...rig.stages[PLAN]!,
           check: async (u) => {
             if (u.id === "unit-1") throw new Error("git is unreachable");
-            return rig.stages[PLAN]!.check(u);
+            return rig.stages[PLAN]!.check(u, 1);
           },
           recover: async (u) => {
             recovers.push(u.id);
@@ -324,7 +324,7 @@ describe("runNight", () => {
         check: async (u) => {
           calls += 1;
           if (calls === 2) throw new Error("flaky read");
-          return rig.stages[PLAN]!.check(u);
+          return rig.stages[PLAN]!.check(u, 1);
         },
       });
 
@@ -342,12 +342,12 @@ describe("runNight", () => {
         agent: (u) => {
           agentCalls += 1;
           if (agentCalls === 1) throw new Error("bad spec");
-          return rig.stages[PLAN]!.agent(u);
+          return rig.stages[PLAN]!.agent(u, 1);
         },
         input: async (u) => {
           inputCalls += 1;
           if (inputCalls === 2) throw new Error("brief missing");
-          return rig.stages[PLAN]!.input(u);
+          return rig.stages[PLAN]!.input(u, 1);
         },
       });
 
@@ -407,7 +407,7 @@ describe("runNight", () => {
   describe("settling what a killed process left behind", () => {
     const staleRun = (stage: string, status: "queued" | "running") =>
       rig.store.create({
-        agent: rig.stages[PLAN]!.agent(unit("unit-1")),
+        agent: rig.stages[PLAN]!.agent(unit("unit-1"), 1),
         input: { input: `unit-1 ${stage}` },
         status,
         metadata: { unit: "unit-1", stage, attempt: 1 },
@@ -460,6 +460,169 @@ describe("runNight", () => {
     });
   });
 
+  describe("rounds", () => {
+    const back = (reason: string): Check => ({ state: "back", to: "rewrite", reason });
+    const passed: Check = { state: "done", evidence: "the rehearsal passed" };
+    /** The rehearsal fails in every round before `last`. */
+    const failsUntil =
+      (last: number): Verdict =>
+      (_unit, round) =>
+        round < last ? back(`rehearsal failed in round ${round}`) : passed;
+    const times = (name: string) => rig.effects().filter((effect) => effect === name).length;
+    const rounds = async (unitId: string, stage: string) =>
+      (await runsOf(unitId, stage)).map((run) => [run.metadata?.["round"], run.metadata?.["attempt"]]);
+
+    it("sends the unit back to the stage it names, and runs again only the stages from there on", async () => {
+      const results = await night({ units: [unit("unit-1")], stages: roundStages(rig, failsUntil(3)) });
+
+      expect(results).toEqual([{ unit: "unit-1", state: "done" }]);
+      expect(rig.effects()).toEqual([
+        "unit-1/plan",
+        "unit-1/rewrite",
+        "unit-1/rehearse",
+        "unit-1/rewrite",
+        "unit-1/rehearse",
+        "unit-1/rewrite",
+        "unit-1/rehearse",
+      ]);
+      expect(await rounds("unit-1", "plan")).toEqual([[1, 1]]);
+      expect(await rounds("unit-1", "rewrite")).toEqual([[1, 1], [2, 1], [3, 1]]);
+      expect(await rounds("unit-1", "rehearse")).toEqual([[1, 1], [2, 1], [3, 1]]);
+    });
+
+    it("logs one line for each return: from which role to which, the new round and the reason", async () => {
+      await night({ units: [unit("unit-1")], stages: roundStages(rig, failsUntil(3)) });
+
+      const lines = events().filter(([, message]) => message.includes("sent back"));
+      expect(lines).toEqual([
+        ["Supervisor", "unit-1: sent back from Rehearser to Rewriter, round 2: rehearsal failed in round 1"],
+        ["Supervisor", "unit-1: sent back from Rehearser to Rewriter, round 3: rehearsal failed in round 2"],
+      ]);
+    });
+
+    it("hands the round to check, agent, input and recover", async () => {
+      rig.script["unit-1/rewrite"] = ["crash", "work", "crash"];
+      const seen: Record<string, number[]> = { check: [], agent: [], input: [], recover: [] };
+      const [plan, rewrite, rehearse] = roundStages(rig, failsUntil(2)) as [Stage, Stage, Stage];
+      const spied: Stage = {
+        ...rewrite,
+        check: (u, round) => (seen["check"]!.push(round), rewrite.check(u, round)),
+        agent: (u, round) => (seen["agent"]!.push(round), rewrite.agent(u, round)),
+        input: (u, round) => (seen["input"]!.push(round), rewrite.input(u, round)),
+        recover: async (_u, round) => {
+          seen["recover"]!.push(round);
+        },
+      };
+
+      const results = await night({ units: [unit("unit-1")], stages: [plan, spied, rehearse] });
+
+      expect(results).toEqual([{ unit: "unit-1", state: "done" }]);
+      expect(seen["agent"]).toEqual([1, 1, 2, 2]);
+      expect(seen["input"]).toEqual([1, 1, 2, 2]);
+      expect(seen["recover"]).toEqual([1, 2]);
+      expect(new Set(seen["check"])).toEqual(new Set([1, 2]));
+    });
+
+    it("counts attempts per stage and round: a new round starts with none used", async () => {
+      rig.script["unit-1/rewrite"] = ["crash", "work", "crash", "work"];
+
+      const results = await night({ units: [unit("unit-1")], stages: roundStages(rig, failsUntil(2)), maxAttempts: 2 });
+
+      expect(results).toEqual([{ unit: "unit-1", state: "done" }]);
+      expect(await rounds("unit-1", "rewrite")).toEqual([[1, 1], [1, 2], [2, 1], [2, 2]]);
+    });
+
+    it.each([
+      ["a stage that does not exist", "nowhere", /"nowhere".*no stage/],
+      ["the stage itself", "rehearse", /"rehearse".*not earlier/],
+      ["a later stage", "rewrite", /"rewrite".*not earlier/],
+    ])("parks the unit that is sent back to %s", async (_name, to, reason) => {
+      const stages = [
+        rig.stages[PLAN]!,
+        { ...rig.stages[REHEARSE]!, check: async (): Promise<Check> => ({ state: "back", to, reason: "it failed" }) },
+        rig.stages[2]!,
+      ];
+
+      const results = await night({ units: [unit("unit-1")], stages });
+
+      expect(results).toEqual([{ unit: "unit-1", state: "parked", stage: "rehearse", reason: expect.stringMatching(reason) }]);
+      expect(results[0]!.reason).toContain("it failed");
+      expect(rig.effects()).toEqual(["unit-1/plan"]);
+    });
+
+    it("parks a unit that would start a round beyond maxRounds, with the last reason; the default is 4", async () => {
+      const results = await night({ units: [unit("unit-1")], stages: roundStages(rig, failsUntil(Infinity)) });
+
+      expect(results).toEqual([
+        { unit: "unit-1", state: "parked", stage: "rehearse", reason: "rehearsal failed in round 4" },
+      ]);
+      expect(times("unit-1/rewrite")).toBe(4);
+      expect(times("unit-1/rehearse")).toBe(4);
+      expect(messages()).toContain("unit-1: parked at rehearse: rehearsal failed in round 4");
+    });
+
+    it("honours a custom maxRounds, which is separate from maxAttempts", async () => {
+      const results = await night({
+        units: [unit("unit-1")],
+        stages: roundStages(rig, failsUntil(Infinity)),
+        maxRounds: 2,
+        maxAttempts: 1,
+      });
+
+      expect(results).toEqual([
+        { unit: "unit-1", state: "parked", stage: "rehearse", reason: "rehearsal failed in round 2" },
+      ]);
+      expect(times("unit-1/rewrite")).toBe(2);
+    });
+
+    it("refuses a nonsensical maxRounds before anything runs", async () => {
+      await expect(night({ maxRounds: 0 })).rejects.toThrow(/maxRounds/);
+      await expect(night({ maxRounds: 1.5 })).rejects.toThrow(/maxRounds/);
+      expect(await rig.store.list()).toHaveLength(0);
+    });
+
+    it("takes a run written before rounds existed for a run of round 1", async () => {
+      await rig.store.create({
+        agent: rig.stages[PLAN]!.agent(unit("unit-1"), 1),
+        input: { input: "unit-1 plan" },
+        status: "failed",
+        metadata: { unit: "unit-1", stage: "plan", attempt: 1 },
+      });
+      const checked: number[] = [];
+      const stages = only(PLAN, {
+        check: async (u, round) => {
+          checked.push(round);
+          return rig.stages[PLAN]!.check(u, round);
+        },
+      });
+
+      const results = await night({ units: [unit("unit-1")], stages, maxAttempts: 1 });
+
+      expect(results).toEqual([{ unit: "unit-1", state: "parked", stage: "plan", reason: "run ended failed" }]);
+      expect(new Set(checked)).toEqual(new Set([1]));
+    });
+
+    it("starts again in the highest round the store holds for the unit", async () => {
+      const first = await night({ units: [unit("unit-1")], stages: roundStages(rig, failsUntil(Infinity)), maxRounds: 2 });
+      expect(first[0]!.state).toBe("parked");
+      const checked: number[] = [];
+      const [plan, rewrite, rehearse] = roundStages(rig, failsUntil(3)) as [Stage, Stage, Stage];
+      const watching: Stage = {
+        ...plan,
+        check: async (u, round) => {
+          checked.push(round);
+          return plan.check(u, round);
+        },
+      };
+
+      const results = await night({ units: [unit("unit-1")], stages: [watching, rewrite, rehearse], maxRounds: 3 });
+
+      expect(results).toEqual([{ unit: "unit-1", state: "done" }]);
+      expect(checked[0]).toBe(2);
+      expect(await rounds("unit-1", "rewrite")).toEqual([[1, 1], [2, 1], [3, 1]]);
+    });
+  });
+
   describe("isInterrupted", () => {
     const base = { status: "failed", error: "its external effect is indeterminate", metadata: { recoveredAt: "x" } };
     const as = (patch: object) => ({ ...base, ...patch }) as unknown as DurableRunRecord;
@@ -482,7 +645,7 @@ describe("runNight", () => {
         {
           ...rig.stages[REHEARSE]!,
           check: async (u) => {
-            const state = await rig.stages[REHEARSE]!.check(u);
+            const state = await rig.stages[REHEARSE]!.check(u, 1);
             if (state.state === "done") controller.abort();
             return state;
           },
@@ -506,7 +669,7 @@ describe("runNight", () => {
         {
           ...rig.stages[2]!,
           check: async (u) => {
-            const state = await rig.stages[2]!.check(u);
+            const state = await rig.stages[2]!.check(u, 1);
             if (state.state === "done") controller.abort();
             return state;
           },
