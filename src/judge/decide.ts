@@ -86,7 +86,7 @@ function failedMigrations(runs: RunResult[]): string[] {
 /** One sentence per writer and SQLSTATE, with the failures of all runs added up. */
 function writerFailures(errorsPerRun: Record<string, Record<string, number>>[], when: string): string[] {
   const totals = new Map<string, { name: string; code: string; times: number }>();
-  for (const [name, errors] of errorsPerRun.flatMap(Object.entries<Record<string, number>>)) {
+  for (const [name, errors] of errorsPerRun.flatMap((errors) => Object.entries(errors))) {
     for (const [code, times] of Object.entries(errors)) {
       const key = JSON.stringify([name, code]);
       totals.set(key, { name, code, times: (totals.get(key)?.times ?? 0) + times });

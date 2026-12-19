@@ -1,5 +1,5 @@
-import { existsSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { z } from "zod";
@@ -7,6 +7,7 @@ import { targets } from "../../target/targets.ts";
 import { run } from "../crew/process.ts";
 import { errorCode, messageOf } from "../rehearsal/db.ts";
 import { judgeMigration, type JudgeSettings, type OriginalResult } from "./judge.ts";
+import { judgedRoot, resultFile } from "./paths.ts";
 import { schemaShape } from "./schema.ts";
 import type { Target } from "./target.ts";
 
@@ -51,10 +52,10 @@ function readArguments(args: string[]): Arguments {
   if (!FULL_SHA.test(sha)) throw new Error("--sha must be a full lowercase commit sha");
   return {
     target,
-    root: resolve(root),
+    root: judgedRoot(root),
     sha,
-    out: resolve(out),
-    original,
+    out: resultFile("--out", out),
+    original: original === undefined ? undefined : resultFile("--original", original),
     rows: wholeNumber(values.rows, "rows"),
     runs: wholeNumber(values.runs, "runs"),
   };
@@ -114,6 +115,7 @@ export async function main(args: string[], env: NodeJS.ProcessEnv, settings: Com
     const { target, root, sha, out, original: originalFile, rows, runs } = readArguments(args);
     // Whatever goes wrong from here on, an earlier result must not be taken for this one.
     rmSync(out, { force: true });
+    mkdirSync(dirname(out), { recursive: true });
     if (!adminUrl) throw new Error("NIGHTFERRY_DATABASE_URL is not set");
     const startedAt = now().toISOString();
     const original = originalFile === undefined ? undefined : readOriginal(originalFile);
