@@ -140,7 +140,7 @@ function existsAsLink(path: string): boolean {
 }
 
 /** The name that makes a path the judge's: undefined when the path is an ordinary one. */
-function forbiddenPart(relativePath: string): string | undefined {
+export function forbiddenPart(relativePath: string): string | undefined {
   const parts = relativePath.split("/").map((part) => part.toLowerCase());
   const last = parts[parts.length - 1] ?? "";
   if (FORBIDDEN_NAMES.has(last)) return last;
@@ -237,7 +237,8 @@ function stripSpaces(text: string): string {
 
 function isCdIntoRoot(part: string, policy: Policy): boolean {
   if (!part.startsWith("cd ") || !SAFE_IN_SHELL.test(policy.root)) return false;
-  const target = stripSpaces(part.slice(3)).replace(/\/+$/, "");
+  let target = stripSpaces(part.slice(3));
+  while (target.endsWith("/")) target = target.slice(0, -1);
   return target === policy.root || target === realish(policy.root);
 }
 

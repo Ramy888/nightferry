@@ -4,9 +4,9 @@ import { RunTimeout, run, withRetry } from "./process.ts";
 import type { Attempt, RunResult } from "./process.ts";
 
 export interface RetryTools {
-  /** Attempts in all. Default 4. */
+  /** Attempts in all. Default 7, whose waits add up to 315 s: GitHub is out of reach for a minute at a time. */
   tries?: number;
-  /** First wait between attempts; it doubles. Default 2 s. */
+  /** First wait between attempts; it doubles. Default 5 s. */
   waitMs?: number;
   sleep?: (ms: number) => Promise<void>;
 }
@@ -32,6 +32,12 @@ export interface WorktreeOptions extends GitTools {
   unit: string;
   /** Where a new branch starts. */
   base: string;
+}
+
+export interface ResolveBaseOptions extends GitTools, RetryTools {
+  repo: string;
+  base: string;
+  remote?: string;
 }
 
 export interface CommitOptions extends GitTools {
@@ -60,6 +66,13 @@ export interface PullRequestOptions extends GitTools, GhTools {
   body: string;
   /** The branch the pull request targets; the repository's default when absent. */
   base?: string;
+}
+
+export interface DescribeOptions extends GhTools {
+  repo: string;
+  number: number;
+  title: string;
+  body: string;
 }
 
 export interface PullRequest {
@@ -94,6 +107,8 @@ const UNIT = /^[a-z0-9-]+$/;
 const REF = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/;
 const FULL_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const TRAILER = "Nightferry-Unit";
+const TRIES = 7;
+const WAIT_MS = 5000;
 const GIT_TIMEOUT_MS = 60_000;
 const NETWORK_TIMEOUT_MS = 180_000;
 const GH_TIMEOUT_MS = 120_000;
@@ -123,7 +138,7 @@ const isTransient = (attempt: Attempt<unknown>): boolean =>
   !attempt.ok && (attempt.error instanceof RunTimeout || (attempt.error instanceof CommandFailed && attempt.error.transient));
 
 function retryTransient<T>(tools: RetryTools, attempt: () => Promise<T>): Promise<T> {
-  return withRetry(attempt, { tries: tools.tries ?? 4, waitMs: tools.waitMs ?? 2000, sleep: tools.sleep, retryable: isTransient });
+  return withRetry(attempt, { tries: tools.tries ?? TRIES, waitMs: tools.waitMs ?? WAIT_MS, sleep: tools.sleep, retryable: isTransient });
 }
 
 function assertUnit(unit: string): void {
@@ -171,6 +186,22 @@ async function listWorktrees(tools: GitTools, repo: string): Promise<Map<string,
   return listed;
 }
 
+/** The commit `base` names now. A branch of the remote is fetched first, so a stale copy of it is never built on. */
+export async function resolveBase(options: ResolveBaseOptions): Promise<string> {
+  assertRef(options.base, "base");
+  const { base, repo, remote = "origin" } = options;
+  if (base.startsWith(`${remote}/`)) {
+    const branch = base.slice(remote.length + 1);
+    await retryTransient(options, async () => {
+      const spec = `+refs/heads/${branch}:refs/remotes/${remote}/${branch}`;
+      const fetched = await gitRaw(options, repo, ["fetch", "--quiet", remote, spec], undefined, NETWORK_TIMEOUT_MS);
+      if (fetched.code === 0) return;
+      throw new CommandFailed(`git fetch failed (exit ${fetched.code}): ${fetched.stderr.trim()}`, NETWORK.test(fetched.stderr));
+    });
+  }
+  return (await git(options, repo, ["rev-parse", "--verify", `${base}^{commit}`])).trim();
+}
+
 export async function openWorktree(options: WorktreeOptions): Promise<string> {
   assertUnit(options.unit);
   assertRef(options.base, "base");
@@ -195,6 +226,25 @@ export async function openWorktree(options: WorktreeOptions): Promise<string> {
   await git(options, options.repo, args);
   return path;
 }
+
+/** Makes the worktree hold exactly the commit it is at, whatever was left lying in it, ignored files included. */
+export async function restoreCommit(options: GitTools & { worktree: string; sha: string }): Promise<void> {
+  const { worktree, sha } = options;
+  const head = (await git(options, worktree, ["rev-parse", "HEAD"])).trim();
+  if (head !== sha) throw new Error(`the worktree is at ${head}, not at ${sha}`);
+  await git(options, worktree, ["reset", "--quiet", "--hard", sha]);
+  await git(options, worktree, ["clean", "--quiet", "-ffdx"]);
+}
+
+/** The file as it is in that commit; undefined when the commit has no such file. */
+export async function fileAt(options: GitTools & { repo: string; sha: string; file: string }): Promise<string | undefined> {
+  const { repo, sha, file } = options;
+  if ((await git(options, repo, ["ls-tree", "--name-only", "-z", sha, "--", `:(top,literal)${file}`])) !== `${file}\0`) return undefined;
+  return git(options, repo, ["cat-file", "blob", `${sha}:${file}`]);
+}
+
+export const diffBetween = (options: GitTools & { repo: string; base: string; sha: string }): Promise<string> =>
+  git(options, options.repo, ["diff", "--no-color", "--no-ext-diff", "--no-renames", options.base, options.sha]);
 
 export async function commitWork(options: CommitOptions): Promise<string | undefined> {
   assertUnit(options.unit);
@@ -346,8 +396,8 @@ export async function openPullRequest(options: PullRequestOptions): Promise<Pull
       return found ?? { missing: created };
     },
     {
-      tries: options.tries ?? 4,
-      waitMs: options.waitMs ?? 2000,
+      tries: options.tries ?? TRIES,
+      waitMs: options.waitMs ?? WAIT_MS,
       sleep: options.sleep,
       retryable: (attempt) => attempt.ok && "missing" in attempt.value && failedTransiently(attempt.value.missing),
     },
@@ -355,6 +405,21 @@ export async function openPullRequest(options: PullRequestOptions): Promise<Pull
   if (!("missing" in outcome)) return outcome;
   const { missing } = outcome;
   throw new Error(`gh pr create did not open a pull request (${missing.timedOut ? "timed out" : `exit ${missing.code}`}): ${missing.stderr.trim()}`);
+}
+
+/** Gives a pull request a new title and body. Saying the same twice changes nothing, so a network failure is simply retried. */
+export async function describePullRequest(options: DescribeOptions): Promise<void> {
+  const { number, title, body } = options;
+  await retryTransient(options, async () => {
+    const edited = await gh(options, options.repo, ["pr", "edit", String(number), `--title=${title}`, `--body=${body}`]);
+    if (edited.code === 0) return;
+    throw new CommandFailed(`gh pr edit failed (exit ${edited.code}): ${edited.stderr.trim()}`, looksTransient(edited.stderr));
+  });
+}
+
+/** Resolves when gh is logged in and GitHub accepts the login. */
+export async function requireGhLogin(options: GhTools & { repo: string }): Promise<void> {
+  await ghRead(options, options.repo, ["api", "user"]);
 }
 
 /** The newest pull request of the unit's branch in any state, or undefined when it never had one. */
@@ -394,8 +459,8 @@ export async function mergePullRequest(options: MergeOptions): Promise<void> {
       };
     },
     {
-      tries: options.tries ?? 4,
-      waitMs: options.waitMs ?? 2000,
+      tries: options.tries ?? TRIES,
+      waitMs: options.waitMs ?? WAIT_MS,
       sleep: options.sleep,
       retryable: (attempt) => attempt.ok && !attempt.value.merged && attempt.value.again,
     },
