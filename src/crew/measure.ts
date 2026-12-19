@@ -13,7 +13,7 @@ import { tail } from "./text.ts";
 const MINUTE_MS = 60_000;
 const COMMAND_TIMEOUT_MS = 15 * MINUTE_MS;
 const JUDGE_TIMEOUT_MS = 20 * MINUTE_MS;
-const FAILING_LINE = /^\s*(?:FAIL |× )|: error TS\d/;
+const FAILING_LINE = /(?:^\s*(?:FAIL |× ))|(?:: error TS\d)/;
 const MAX_FAILING = 20;
 const OUTPUT_LENGTH = 3000;
 

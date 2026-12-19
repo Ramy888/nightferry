@@ -69,7 +69,7 @@ describe("a night", { timeout: 60_000 }, () => {
     expect(await rig.run()).toBe(0);
     expect(rounds(rig.log())).toEqual([2, 3, 4].map((round) => `sent back from Rehearser to Rewriter, round ${round}`));
     expect(rig.evidence("round-1")).toMatchObject({ passed: false, judged: { verdict: "hurts" } });
-    expect(rig.evidence("round-2")).toMatchObject({ passed: false, commands: [{ passed: true }, { failing: ["FAIL  test/target/demo.test.ts > keeps both columns"] }] });
+    expect(rig.evidence("round-2")).toMatchObject({ passed: false, commands: [{ passed: true }, { failing: ["FAIL  test/target/demo.test.ts > keeps both columns", "× keeps both columns 3ms", "src/app.ts(1,7): error TS2322: Type mismatch"] }] });
     expect(rig.evidence("round-3")).toMatchObject({ passed: false, commands: [], reasons: [expect.stringContaining("target/demo/writers.ts")] });
     const last = rig.tirion.calls()[3]!;
     expect(last.prompt).toContain("Round 1 was sent back by the re-rehearsal:\n- insert-item was blocked for 2100 ms");

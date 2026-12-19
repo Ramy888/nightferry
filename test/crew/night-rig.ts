@@ -48,6 +48,9 @@ import { appendFileSync, readFileSync } from "node:fs";
 appendFileSync(process.env.NF_PROBE, JSON.stringify({ who: "tests", env: Object.keys(process.env) }) + "\\n");
 if (readFileSync("${CHANGE}", "utf8").includes("BROKEN")) {
   console.log(" FAIL  test/target/demo.test.ts > keeps both columns");
+  console.log("   × keeps both columns 3ms");
+  console.log("src/app.ts(1,7): error TS2322: Type mismatch");
+  console.log("Tests: 1 FAIL in 3 × 2 runs");
   process.exit(1);
 }
 `;
