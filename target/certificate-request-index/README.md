@@ -15,8 +15,8 @@ the one of `../certificate-order-id`, from eleven weeks later. `../certificates`
 
 ## What was adapted
 
-- `migrations/20260608123213_add-certificate-requests-certificate-id-index.ts` is upstream's word for word, apart from its
-  imports.
+- `migrations/20260608123213_add-certificate-requests-certificate-id-index.ts` is rewritten to run while the app writes; see
+  [What the rewrite changed](#what-the-rewrite-changed). Upstream's is kept in `test/judge/originals/`.
 - `writers.ts` holds the SQL Knex produces for upstream's DAL calls, not the services that make them. Where the service leaves
   a column of an insert undefined, Knex writes `DEFAULT`; the writer leaves the column out, which stores the same.
 
@@ -47,5 +47,18 @@ What else could not be confirmed:
 
 ## What to know when judging
 
-All five indexes are built in one transaction. Each blocks the writes to its table from when its build starts until the
-transaction ends, so writes to the requests wait for all five.
+Upstream's migration builds all five indexes in one transaction. Each blocks the writes to its table from when its build starts
+until the transaction ends, so writes to the requests wait for all five: `create-certificate-request` was blocked for 1541 ms.
+
+## What the rewrite changed
+
+The five indexes keep their names, columns and predicates. What differs is how they are built:
+
+- Each is built with `CREATE INDEX CONCURRENTLY`, one after another and outside a transaction, so writes go on meanwhile.
+  `down` drops them with `DROP INDEX CONCURRENTLY`, in reverse order.
+- An interrupted run can be repeated: a valid index is kept, and an invalid one, left by a failed build, is dropped and built
+  again. If the process was killed, Knex's own migration lock may have to be released first (`knex migrate:unlock`).
+- An index that has one of the names but another definition stops the migration. Upstream's accepts it silently.
+- `lock_timeout` is 5 seconds and `statement_timeout` 10 minutes while it runs; both are then put back. A concurrent build waits
+  for the transactions already writing to its table, so one left open for longer than 5 seconds makes the migration fail. Writes
+  are not blocked by that; run it again once the transaction has ended.
