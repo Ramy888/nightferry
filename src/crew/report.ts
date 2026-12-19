@@ -6,7 +6,7 @@ import { brief, bullets, clip } from "./text.ts";
 
 const MAX_REASONS = 20;
 
-const ms = (value: number): string => `${Math.round(value)} ms`;
+export const ms = (value: number): string => `${Math.round(value)} ms`;
 
 function roundLine(entry: Past): string {
   const back = sentBackFor(entry);

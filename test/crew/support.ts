@@ -330,7 +330,7 @@ function main() {
   const pr = target();
   if (!pr) fail("no pull request " + args[2]);
   if (verb === "edit") answer({});
-  if (verb === "view") answer({ state: pr.state, headRefOid: pr.headRefOid });
+  if (verb === "view") answer({ state: pr.state, headRefOid: pr.headRefOid, url: "https://github.example/acme/app/pull/" + pr.number });
   if (verb === "merge") {
     if (state.moveHeadOnMerge) pr.headRefOid = state.moveHeadOnMerge;
     if (flag("--match-head-commit") !== pr.headRefOid) fail("Head branch was modified. Review and try the merge again.");

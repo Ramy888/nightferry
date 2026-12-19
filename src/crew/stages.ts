@@ -6,6 +6,7 @@ import type { CrewOptions } from "./desk.ts";
 import { gate, merge, rehearse, verify } from "./hands.ts";
 import { measured } from "./measure.ts";
 import { MODELS } from "./models.ts";
+import { REPORTER } from "./reporter.ts";
 import { codeProvider, stageOf, stoppingAtFailure, toolOf } from "./station.ts";
 import type { Station } from "./station.ts";
 import { rewriter, scout, skeptic } from "./thinkers.ts";
@@ -48,7 +49,7 @@ export function createCrew(crew: CrewOptions, store: DurableRunStore): Crew {
     introduce: () => {
       const thinking = stations.filter(({ thinks }) => thinks);
       const coded = stations.filter(({ thinks }) => !thinks);
-      crew.log("Supervisor", `${rolesOf(thinking)} think with a language model: ${MODELS.join(", then ")}`);
+      crew.log("Supervisor", `${rolesOf(thinking)}, ${REPORTER} think with a language model: ${MODELS.join(", then ")}`);
       crew.log("Supervisor", `${rolesOf(coded)} run code only; no model has a say in what they measure or decide`);
     },
   };

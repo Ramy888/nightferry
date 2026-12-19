@@ -9,6 +9,7 @@ import {
   mergePullRequest,
   openPullRequest,
   openWorktree,
+  pullRequestUrl,
   pushBranch,
   resolveBase,
   restoreCommit,
@@ -606,6 +607,15 @@ describe("pull requests", () => {
         await expect(mergePullRequest({ ...base, number, sha: SHA })).rejects.toThrow(/positive integer/);
       }
       expect(gh.state().calls).toEqual([]);
+    });
+  });
+
+  describe("pullRequestUrl", () => {
+    it("asks again when the network fails, and tells why", async () => {
+      const { base } = rig({ prs: [pr(7)], plan: { view: failTimes(NETWORK, 1) } });
+      const told: string[] = [];
+      expect(await pullRequestUrl({ ...base, number: 7, onRetry: (why) => told.push(why) })).toBe("https://github.example/acme/app/pull/7");
+      expect(told).toEqual([expect.stringContaining("error connecting to api.github.com")]);
     });
   });
 

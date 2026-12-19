@@ -54,6 +54,8 @@ export interface Desk {
 /** The plan and the original's measurement are made once and belong to the first round. */
 export const FIRST_ROUND = 1;
 
+export const NIGHT = /^[a-z0-9]{1,12}$/;
+
 export const nightFolder = (repo: string, night: string): string => join(repo, ".nightferry", "nights", night);
 export const runFolder = (repo: string, night: string): string => join(repo, "runs", night);
 export const unitId = (night: string, target: string): string => `${night}-${target}`;
