@@ -12,6 +12,10 @@ describe("targets", () => {
       "token-auth-method",
       "certificate-project",
       "secret-version-redaction",
+      "secret-version-actor",
+      "token-sub-organization",
+      "certificate-request-index",
+      "secret-version-folder-index",
     ]);
   });
 });

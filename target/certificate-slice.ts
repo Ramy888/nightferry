@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Knex } from "knex";
-import { idOf, idSql } from "./seeding.ts";
+import { idOf, idSql, insertRows } from "./seeding.ts";
 import type { Row } from "./statements.ts";
 import { createParents, TableName, uuidPrimaryKey } from "./tables.ts";
 
@@ -86,9 +86,7 @@ export const CERTIFICATE_VALUES: Record<string, string> = {
 /** The project of the authority that issued certificate number `g`. */
 export const ISSUER_PROJECT = idSql("project", `(${authority}) % ${PROJECTS} + 1`);
 
-export const insertCertificates = (values: Record<string, string>): string =>
-  `INSERT INTO "${TableName.Certificate}" (${Object.keys(values).map((column) => `"${column}"`).join(", ")})
-   SELECT ${Object.values(values).join(", ")} FROM generate_series(1, $1::int) AS g`;
+export const insertCertificates = (values: Record<string, string>): string => insertRows(TableName.Certificate, values);
 
 /** What any certificate is created with, whether it is issued here or imported. */
 export function newCertificate(n: number): Row {

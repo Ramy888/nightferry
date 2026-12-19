@@ -1,7 +1,8 @@
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { targets } from "../../target/targets.ts";
 import { asAdmin, dropDatabase } from "../rehearsal/support.ts";
 
 export { adminUrl, urlFor, withClient } from "../rehearsal/support.ts";
@@ -22,7 +23,27 @@ export interface Fixture {
   git: (...args: string[]) => string;
 }
 
-/** A git repository inside this one, so `node_modules` resolves, holding `target/` and `src/` with `files` written over them. */
+const ORIGINALS = fileURLToPath(new URL("originals/", import.meta.url));
+
+/** Puts every migration under judgement back as upstream wrote it, whatever the night crew has made of it in `target/`. */
+function restoreOriginals(root: string): void {
+  for (const { name, migrations, before } of targets.values()) {
+    const folder = join(root, migrations);
+    for (const file of readdirSync(folder)) {
+      if (file > `${before}.ts`) rmSync(join(folder, file), { recursive: true });
+    }
+    for (const file of readdirSync(join(ORIGINALS, name))) {
+      const text = readFileSync(join(ORIGINALS, name, file), "utf8");
+      const atHome = text.replaceAll(`"../../../../target/${name}/`, '"../').replaceAll('"../../../../target/', '"../../');
+      writeFileSync(join(folder, file), atHome);
+    }
+  }
+}
+
+/**
+ * A git repository inside this one, so `node_modules` resolves, holding `target/` and `src/` with the original migrations
+ * and `files` written over them.
+ */
 export function fixture(name: string, files: Record<string, string> = {}): Fixture {
   const root = join(FIXTURES, name);
   rmSync(root, { recursive: true, force: true });
@@ -38,6 +59,7 @@ export function fixture(name: string, files: Record<string, string> = {}): Fixtu
     git("commit", "-q", "--no-gpg-sign", "-m", "fixture");
     return git("rev-parse", "HEAD");
   };
+  restoreOriginals(root);
   write(files);
   git("init", "-q");
   return { root, sha: commit(), write, commit, git };

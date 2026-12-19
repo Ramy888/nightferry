@@ -1,15 +1,17 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { judgeMigration, type JudgeOptions, type JudgeResult } from "../../src/judge/judge.ts";
 import { targets } from "../../target/targets.ts";
-import { adminUrl, dropDatabases, fixture, removeFixture, REPOSITORY } from "./support.ts";
+import { adminUrl, dropDatabases, fixture, removeFixture, type Fixture } from "./support.ts";
 
 const PREFIX = "nf_test_judge_new_";
+const ORIGINALS = "new-originals";
+let originals: Fixture;
 
 const judge = (name: string, extra: Partial<JudgeOptions> = {}): Promise<JudgeResult> =>
   judgeMigration({
     target: targets.get(name)!,
-    root: REPOSITORY,
-    sha: "original",
+    root: originals.root,
+    sha: originals.sha,
     adminUrl: adminUrl(),
     rows: 1000,
     runs: 1,
@@ -76,8 +78,15 @@ const fillOnInsert = (table: string, column: string, value: string): string[] =>
   `CREATE TRIGGER fill_on_insert BEFORE INSERT ON ${table} FOR EACH ROW WHEN (NEW."${column}" IS NULL) EXECUTE FUNCTION fill_on_insert()`,
 ];
 
-beforeAll(() => dropDatabases(PREFIX));
-afterAll(() => dropDatabases(PREFIX));
+beforeAll(async () => {
+  originals = fixture(ORIGINALS);
+  await dropDatabases(PREFIX);
+});
+
+afterAll(async () => {
+  removeFixture(ORIGINALS);
+  await dropDatabases(PREFIX);
+});
 
 describe("the originals of the new targets", () => {
   it("certificate-project hurts: the running release cannot issue without a project", async () => {
@@ -94,7 +103,14 @@ describe("the originals of the new targets", () => {
     expect(reasons).not.toContainEqual(expect.stringMatching(/ lost \d+ rows?/));
   });
 
-  it.each(["certificate-order-id", "secret-version-redaction"])("%s breaks no write of either release", async (name) => {
+  it.each([
+    "certificate-order-id",
+    "secret-version-redaction",
+    "secret-version-actor",
+    "token-sub-organization",
+    "certificate-request-index",
+    "secret-version-folder-index",
+  ])("%s breaks no write of either release", async (name) => {
     const result = await judge(name);
     const [run] = result.runs;
     expect(run!.outcome).toEqual({ status: "completed" });

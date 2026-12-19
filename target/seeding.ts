@@ -11,6 +11,11 @@ export const idOf = (kind: string, n: number): string =>
 /** The same id as SQL, for a column of numbers. */
 export const idSql = (kind: string, expression: string): string => `(md5('${kind}-' || (${expression}))::uuid)`;
 
+/** The insert of `$1` rows into a table, with the SQL that fills each column of row number `g`. */
+export const insertRows = (table: string, values: Record<string, string>): string =>
+  `INSERT INTO "${table}" (${Object.keys(values).map((column) => `"${column}"`).join(", ")})
+   SELECT ${Object.values(values).join(", ")} FROM generate_series(1, $1::int) AS g`;
+
 /** Runs the statements of a seed in one transaction; `$1` in each is its number of rows. */
 export async function fill(url: string, statements: [sql: string, rows: number][]): Promise<void> {
   if (statements.some(([, rows]) => !Number.isInteger(rows) || rows < 0)) {

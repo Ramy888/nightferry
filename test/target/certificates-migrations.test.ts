@@ -1,7 +1,7 @@
-import { knex } from "knex";
+import { readdirSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { migrateTo } from "../../target/certificates/migrate.ts";
-import { byCode, CERT_MIGRATIONS, dropTargetDatabase, freshDatabase, withClient } from "./support.ts";
+import { byCode, CERT_MIGRATIONS, dropTargetDatabase, freshDatabase, rollBackTo, withClient } from "./support.ts";
 
 const DATABASE = "nf_test_cert_migrations";
 const DIRECTORY = new URL("../../target/certificates/migrations", import.meta.url).pathname;
@@ -210,12 +210,13 @@ describe("certificates migrations", () => {
     expect(stamps).toEqual([{ fresh: true }]);
   });
 
-  it("the upstream migration adds the renewal columns, nullable, with self-referencing keys and indexes", async () => {
-    await migrateTo(url, CERT_MIGRATIONS.autoRenewal);
+  it("the migrations after it add the renewal columns, nullable, with self-referencing keys and indexes", async () => {
+    await migrateTo(url, "latest");
 
     const cols = await columns("certificates");
-    expect(names(cols)).toEqual([...BASE_CERTIFICATE_COLUMNS, ...RENEWAL_COLUMNS].sort(byCode));
-    expect(notNull(cols)).toEqual(BASE_NOT_NULL);
+    expect(names(cols)).toEqual(expect.arrayContaining([...BASE_CERTIFICATE_COLUMNS, ...RENEWAL_COLUMNS]));
+    expect(notNull(cols)).toEqual(expect.arrayContaining(BASE_NOT_NULL));
+    expect(notNull(cols).filter((column) => RENEWAL_COLUMNS.includes(column))).toEqual([]);
     expect(cols.renewBeforeDays!.data_type).toBe("integer");
     expect(cols.renewalError!.data_type).toBe("text");
     expect(cols.keyAlgorithm!.character_maximum_length).toBe(255);
@@ -224,51 +225,22 @@ describe("certificates migrations", () => {
     const keys = await foreignKeys("certificates");
     expect(keys.renewedFromCertificateId).toEqual({ ref: "certificates", onDelete: "set null" });
     expect(keys.renewedByCertificateId).toEqual({ ref: "certificates", onDelete: "set null" });
-    expect(Object.keys(keys)).toHaveLength(8);
+    expect(Object.keys(keys)).toEqual(expect.arrayContaining(["caId", "caCertId", "projectId", "profileId"]));
 
-    expect(names(await indexes("certificates"))).toEqual(
-      [
-        "certificates_pkey",
-        "certificates_profileid_index",
-        "certificates_serialnumber_unique",
-        "certificates_renewbeforedays_index",
-        "certificates_renewedbycertificateid_index",
-        "certificates_renewedfromcertificateid_index",
-      ].sort(byCode),
-    );
+    const definitions = Object.values(await indexes("certificates"));
+    for (const column of ["renewBeforeDays", "renewedByCertificateId", "renewedFromCertificateId"]) {
+      expect(definitions).toContainEqual(expect.stringContaining(`USING btree ("${column}")`));
+    }
   });
 
-  it("the upstream migration renames autoRenewDays to renewBeforeDays", async () => {
+  it("the migrations after the base give the API enrollment configs renewBeforeDays", async () => {
     const cols = await columns("pki_api_enrollment_configs");
 
-    expect(names(cols)).toEqual(["autoRenew", "createdAt", "id", "renewBeforeDays", "updatedAt"]);
+    expect(names(cols)).toEqual(expect.arrayContaining(["autoRenew", "createdAt", "id", "renewBeforeDays", "updatedAt"]));
     expect(cols.renewBeforeDays!.is_nullable).toBe("YES");
   });
 
-  it("down goes back to the base schema", async () => {
-    const db = knex({ client: "pg", connection: url });
-    try {
-      await db.migrate.down({ directory: DIRECTORY });
-    } finally {
-      await db.destroy();
-    }
-
-    expect(names(await columns("certificates"))).toEqual(BASE_CERTIFICATE_COLUMNS);
-    expect(names(await indexes("certificates"))).toEqual(
-      ["certificates_pkey", "certificates_profileid_index", "certificates_serialnumber_unique"].sort(byCode),
-    );
-    expect(Object.keys(await foreignKeys("certificates"))).toHaveLength(6);
-    expect(names(await columns("pki_api_enrollment_configs"))).toEqual([
-      "autoRenew",
-      "autoRenewDays",
-      "createdAt",
-      "id",
-      "updatedAt",
-    ]);
-  });
-
   it("can be repeated, and records each migration once", async () => {
-    await migrateTo(url, CERT_MIGRATIONS.autoRenewal);
     await migrateTo(url, CERT_MIGRATIONS.base);
     await migrateTo(url, "latest");
     await migrateTo(url, `${CERT_MIGRATIONS.autoRenewal}.ts`);
@@ -276,26 +248,24 @@ describe("certificates migrations", () => {
     const recorded = await withClient(url, (c) =>
       c.query<{ name: string }>("SELECT name FROM knex_migrations ORDER BY id"),
     );
-    expect(recorded.rows.map((row) => row.name)).toEqual([
-      `${CERT_MIGRATIONS.base}.ts`,
-      `${CERT_MIGRATIONS.autoRenewal}.ts`,
-    ]);
-    expect(names(await columns("certificates"))).toEqual(
-      [...BASE_CERTIFICATE_COLUMNS, ...RENEWAL_COLUMNS].sort(byCode),
-    );
+    expect(recorded.rows.map((row) => row.name)).toEqual(readdirSync(DIRECTORY).sort(byCode));
   });
 
   it("rejects a name that is not a migration", async () => {
     await expect(migrateTo(url, "20990101000000_nothing")).rejects.toThrow(RangeError);
   });
 
+  it("has every column of the base again when the later migrations are rolled back", async () => {
+    await rollBackTo(url, DIRECTORY, CERT_MIGRATIONS.base);
+
+    expect(names(await columns("certificates"))).toEqual(expect.arrayContaining(BASE_CERTIFICATE_COLUMNS));
+    expect(names(await columns("pki_api_enrollment_configs"))).toEqual(
+      expect.arrayContaining(["autoRenew", "autoRenewDays", "createdAt", "id", "updatedAt"]),
+    );
+  });
+
   it("rolls everything back to nothing", async () => {
-    const db = knex({ client: "pg", connection: url });
-    try {
-      await db.migrate.rollback({ directory: DIRECTORY }, true);
-    } finally {
-      await db.destroy();
-    }
+    await rollBackTo(url, DIRECTORY);
 
     const gone = await withClient(url, (c) =>
       c.query("SELECT to_regclass('certificates') AS a, to_regclass('projects') AS b"),

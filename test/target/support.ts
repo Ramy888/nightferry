@@ -1,3 +1,4 @@
+import { knex } from "knex";
 import { asAdmin, dropDatabase, urlFor } from "../rehearsal/support.ts";
 
 export { adminUrl, dropDatabase, urlFor, withClient } from "../rehearsal/support.ts";
@@ -18,18 +19,6 @@ export const CERT_MIGRATIONS = {
   autoRenewal: "20251021112356_add-certificate-auto-renewal",
 } as const;
 
-/**
- * What each certificate writer does once the upstream migration has run, recorded from running them:
- * the issue and the revoke still succeed; the two that write autoRenewDays fail with 42703 (undefined_column),
- * since the column was renamed to renewBeforeDays.
- */
-export const CERT_OUTCOME_AFTER_AUTO_RENEWAL: Record<string, string | null> = {
-  "issue-certificate": null,
-  "revoke-certificate": null,
-  "create-api-config": "42703",
-  "update-api-config": "42703",
-};
-
 function checked(name: string): string {
   if (!/^nf_test_(target|cert)_[a-z0-9_]{1,40}$/.test(name)) {
     throw new RangeError(`refusing to touch database ${JSON.stringify(name)}`);
@@ -45,3 +34,15 @@ export async function freshDatabase(name: string): Promise<string> {
 }
 
 export const dropTargetDatabase = (name: string) => dropDatabase(checked(name));
+
+/** Undoes the recorded migrations that come after `name`, the last one first; without a name, all of them. */
+export async function rollBackTo(url: string, directory: string, name?: string): Promise<void> {
+  const db = knex({ client: "pg", connection: url });
+  try {
+    const recorded = await db<{ name: string }>("knex_migrations").select("name");
+    const later = recorded.filter((migration) => name === undefined || migration.name > `${name}.ts`);
+    for (const _ of later) await db.migrate.down({ directory });
+  } finally {
+    await db.destroy();
+  }
+}

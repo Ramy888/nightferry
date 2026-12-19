@@ -1,4 +1,3 @@
-import { resolve } from "node:path";
 import { knex, type Knex } from "knex";
 import type { Client } from "pg";
 import { afterAll, beforeAll, expect, it } from "vitest";
@@ -6,7 +5,7 @@ import type { Target } from "../../src/judge/target.ts";
 import type { WriteStatement } from "../../src/rehearsal/writers.ts";
 import { migrateTo } from "../../target/migrate.ts";
 import { targets } from "../../target/targets.ts";
-import { dropTargetDatabase, freshDatabase, PREFIX, withClient } from "./support.ts";
+import { dropTargetDatabase, freshDatabase, PREFIX, rollBackTo, withClient } from "./support.ts";
 
 export interface Slice {
   rows: number;
@@ -33,6 +32,13 @@ async function sendEach(client: Client, writers: WriteStatement[]): Promise<void
   }
 }
 
+async function tablesIn(url: string): Promise<string[]> {
+  const { rows } = await withClient(url, (client) =>
+    client.query<{ tablename: string }>("SELECT tablename FROM pg_tables WHERE schemaname = 'public'"),
+  );
+  return rows.map(({ tablename }) => tablename).filter((table) => !table.startsWith("knex_"));
+}
+
 async function answers(client: Client, { agree }: Target): Promise<Record<string, unknown>> {
   const found: [string, unknown][] = [];
   for (const { name, sql } of agree) found.push([name, (await client.query<{ n: number }>(sql)).rows[0]?.n]);
@@ -56,23 +62,16 @@ export function testSlice(target: Target, { rows, oldQueries, newQueries, shapes
     await dropTargetDatabase(`${database}_empty`);
   });
 
-  it("migrates an empty database and rolls back, first to the tables of the base and then to none", async () => {
-    const db = knex({ client: "pg", connection: await freshDatabase(`${database}_empty`) });
-    const load = (name: string): Promise<Knex.Migration> => import(/* @vite-ignore */ resolve(target.migrations, `${name}.ts`));
-    const tables = async () => (await db("pg_tables").where({ schemaname: "public" }).select("tablename")).length;
-    try {
-      const base = await load(target.before);
-      const migration = await load(target.migration);
-      await base.up(db);
-      const atBase = await tables();
-      await migration.up(db);
-      await migration.down!(db);
-      expect(await tables()).toBe(atBase);
-      await base.down!(db);
-      expect(await tables()).toBe(0);
-    } finally {
-      await db.destroy();
-    }
+  // A rewrite may have several files, and may leave a table of its own, such as the progress of a backfill.
+  it("migrates an empty database and rolls back, which keeps the tables of the base until it is undone too", async () => {
+    const empty = await freshDatabase(`${database}_empty`);
+    await migrateTo(empty, target.migrations, target.before);
+    const base = await tablesIn(empty);
+    await migrateTo(empty, target.migrations, "latest");
+    await rollBackTo(empty, target.migrations, target.before);
+    expect(await tablesIn(empty)).toEqual(expect.arrayContaining(base));
+    await rollBackTo(empty, target.migrations);
+    expect((await tablesIn(empty)).filter((table) => base.includes(table))).toEqual([]);
   });
 
   it("is registered by name", () => expect(targets.get(target.name)).toBe(target));
@@ -107,6 +106,8 @@ export function testSlice(target: Target, { rows, oldQueries, newQueries, shapes
   it.each(Object.entries(nonsense))("notices %s", (_, sql) =>
     withClient(url, async (client) => {
       await client.query("BEGIN");
+      // Neither a foreign key nor a trigger of the rewrite may refuse or repair the nonsense.
+      await client.query("SET LOCAL session_replication_role = replica");
       await client.query(sql);
       expect(await answers(client, target)).not.toEqual(allAgree);
       await client.query("ROLLBACK");

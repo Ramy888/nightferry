@@ -3,14 +3,7 @@ import { rehearse } from "../../src/rehearsal/rehearse.ts";
 import { migrateTo } from "../../target/certificates/migrate.ts";
 import { seed } from "../../target/certificates/seed.ts";
 import { certificateWriters } from "../../target/certificates/writers.ts";
-import {
-  adminUrl,
-  byCode,
-  CERT_MIGRATIONS,
-  CERT_OUTCOME_AFTER_AUTO_RENEWAL,
-  dropTargetDatabase,
-  freshDatabase,
-} from "./support.ts";
+import { adminUrl, byCode, CERT_MIGRATIONS, dropTargetDatabase, freshDatabase } from "./support.ts";
 
 const TEMPLATE = "nf_test_cert_rehearse_tpl";
 const COPY = "nf_test_cert_rehearse_copy";
@@ -27,13 +20,13 @@ afterAll(async () => {
 });
 
 describe("rehearse the certificates", () => {
-  it("rehearses the upstream migration on 2,000 seeded rows and reports the errors the writers recorded", async () => {
+  it("rehearses the migrations after the base on 2,000 seeded rows, through which issuing and revoking go on", async () => {
     const result = await rehearse({
       adminUrl: adminUrl(),
       template: TEMPLATE,
       copyName: COPY,
       writers: certificateWriters,
-      migrate: (url) => migrateTo(url, CERT_MIGRATIONS.autoRenewal),
+      migrate: (url) => migrateTo(url, "latest"),
       baselineMs: 300,
     });
 
@@ -42,11 +35,7 @@ describe("rehearse the certificates", () => {
     for (const stats of Object.values(result.writers)) {
       expect(stats.attempts).toBeGreaterThan(0);
     }
-
-    const failing = Object.entries(CERT_OUTCOME_AFTER_AUTO_RENEWAL).filter(([, code]) => code !== null);
-    expect(Object.keys(result.writerErrors).sort(byCode)).toEqual(failing.map(([name]) => name).sort(byCode));
-    for (const [name, code] of failing) {
-      expect(Object.keys(result.writerErrors[name]!)).toEqual([code]);
-    }
+    expect(result.writerErrors).not.toHaveProperty("issue-certificate");
+    expect(result.writerErrors).not.toHaveProperty("revoke-certificate");
   });
 });
