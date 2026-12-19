@@ -24,8 +24,9 @@ Behaviour, names, SQL and comments are upstream's. Only what it takes to run her
   store connection type.
 - `zod` is version 4, not upstream's 3: version 3.25.76 has a published high-severity vulnerability (GHSA-mrhx-c7xc-m3w5).
   The one change it needs is `z.record` taking a key schema, so `src/emitted-event.ts` passes `z.string()`.
-- `triggers.ts` is new: the `BEFORE UPDATE` trigger helper that sets `"updatedAt"` to now.
+- `../triggers.ts` is new, and shared with the other targets: the `BEFORE UPDATE` trigger helper that sets
+  `"updatedAt"` to now.
 
 Services, metrics, consumers and event definitions are left out. `migrate.ts`, `seed.ts` and `writers.ts` are
-this project's glue, not upstream's: they run the migrations with Knex, fill the table, and list the writes the
-store issues.
+this project's glue, not upstream's: they run the migrations with Knex (through `../migrate.ts`), fill the table,
+and list the writes the store issues.
