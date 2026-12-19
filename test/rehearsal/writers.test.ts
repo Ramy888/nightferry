@@ -11,6 +11,7 @@ import {
   dropDatabase,
   holdLock,
   sleep,
+  waitUntil,
   withClient,
 } from "./support.ts";
 
@@ -40,7 +41,7 @@ describe("startWriters", () => {
   it("records every attempt and runs each statement with its attempt number", () =>
     copy(async (url) => {
       const writers = await startWriters({ url, statements: [insert], pauseMs: 2 });
-      await sleep(300);
+      await waitUntil("six attempts", () => writers.snapshot().insert!.attempts > 5);
       const stats = (await writers.stop()).insert!;
 
       expect(stats.attempts).toBeGreaterThan(5);
@@ -70,7 +71,9 @@ describe("startWriters", () => {
           },
         ],
       });
-      await sleep(150);
+      await waitUntil("two attempts of each", () =>
+        Object.values(writers.snapshot()).every(({ attempts }) => attempts >= 2),
+      );
       const stats = await writers.stop();
 
       expect(stats.missing!.successes).toBe(0);
@@ -95,19 +98,21 @@ describe("startWriters", () => {
   it("mark() discards what was recorded before it", () =>
     copy(async (url) => {
       const lock = await holdLock(url, "ACCESS EXCLUSIVE");
-      const writers = await startWriters({ url, statements: [insert], pauseMs: 2 });
-      await sleep(300);
+      let clock = 0;
+      const writers = await startWriters({ url, statements: [insert], pauseMs: 2, now: () => clock });
+      const attempted = () => writers.snapshot().insert!.attempts > 0;
+      clock = 1_000;
       await lock.release();
-      await sleep(100);
+      await waitUntil("the blocked attempt to end", attempted);
       const baseline = writers.snapshot().insert!;
       writers.mark();
       expect(writers.snapshot().insert!.attempts).toBe(0);
-      await sleep(100);
+      await waitUntil("an attempt after the mark", attempted);
       const after = (await writers.stop()).insert!;
 
-      expect(baseline.maxMs).toBeGreaterThanOrEqual(250);
+      expect(baseline.maxMs).toBe(1_000);
       expect(after.attempts).toBeGreaterThan(0);
-      expect(after.maxMs).toBeLessThan(250);
+      expect(after.maxMs).toBe(0);
     }));
 
   it("settle() waits for an attempt that began after the call", () =>

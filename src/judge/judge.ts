@@ -76,6 +76,7 @@ function requireConnection(stats: Record<string, WriterStats>): void {
 async function runTogether(url: string, statements: WriteStatement[], overlapMs: number, sleep: (ms: number) => Promise<void>) {
   const writers = await startWriters({ url, statements, pauseMs: PAUSE_MS, sleep });
   await sleep(overlapMs);
+  // However short the overlap was, this waits, up to a limit, until every writer has finished an attempt.
   await writers.settle();
   const stats = await writers.stop();
   requireConnection(stats);

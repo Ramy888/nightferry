@@ -17,6 +17,49 @@ export const urlFor = (database: string) => databaseUrl(adminUrl(), database);
 export const sleep = (ms: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, ms));
 
+export async function waitUntil(
+  what: string,
+  check: () => boolean | Promise<boolean>,
+  timeoutMs = 20_000,
+) {
+  const deadline = Date.now() + timeoutMs;
+  while (!(await check())) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+    await sleep(10);
+  }
+}
+
+/** Waits until a session has been waiting for a table lock for at least `ms`. */
+export const waitUntilBlocked = (url: string, ms: number) =>
+  withClient(url, (c) =>
+    waitUntil(`a session blocked for ${ms} ms`, async () => {
+      const { rowCount } = await c.query(
+        `SELECT 1 FROM pg_locks
+         WHERE locktype = 'relation' AND NOT granted
+           AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+           AND clock_timestamp() - waitstart >= $1 * interval '1 ms'`,
+        [ms],
+      );
+      return rowCount! > 0;
+    }),
+  );
+
+/** A sleep for `watchLocks`, which sleeps `everyMs` after each look at the locks. */
+export function countLooks(everyMs: number) {
+  let looks = 0;
+  return {
+    sleep: async (ms: number) => {
+      if (ms === everyMs) looks++;
+      await sleep(ms);
+    },
+    /** Resolves once a look that began after this call is over. */
+    next: () => {
+      const seen = looks;
+      return waitUntil("a look at the locks", () => looks >= seen + 2);
+    },
+  };
+}
+
 export async function withClient<T>(
   url: string,
   use: (client: Client) => Promise<T>,

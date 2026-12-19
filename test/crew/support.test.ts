@@ -6,10 +6,10 @@ import { cleanUp, isAlive, makeFakeTirion, sessionId, tempDir, tick, waitForFile
 
 const ARGS = ["--prompt", "@x.md", "--session-id", "s", "--result-file", "r.json"];
 
-function startFake(command: string, env: NodeJS.ProcessEnv, cwd: string): number {
+function startFake(command: string, env: NodeJS.ProcessEnv, cwd: string) {
   const child = spawn(command, ARGS, { cwd, env: { ...process.env, ...env }, detached: true, stdio: "ignore" });
   child.unref();
-  return child.pid as number;
+  return child;
 }
 
 const stop = (pid: number) => {
@@ -34,14 +34,14 @@ describe("cleanUp", () => {
     writeFileSync(join(dir, "x.md"), "prompt");
     const bystander = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { detached: true, stdio: "ignore" });
     bystander.unref();
-    const pid = startFake(fake.command, fake.env, dir);
+    const child = startFake(fake.command, fake.env, dir);
+    const pid = child.pid as number;
     try {
       writeFileSync(makeFakeTirion(tempDir()).pid, String(bystander.pid));
-      const giveUp = Date.now() + 5000;
-      await waitForFile(fake.started, () => (Date.now() > giveUp ? "the fake never started" : undefined));
+      await waitForFile(fake.started, () => (child.exitCode === null ? undefined : "the fake ended before it started to wait"));
       expect(isAlive(pid)).toBe(true);
       cleanUp();
-      for (let waited = 0; isAlive(pid) && waited < 5000; waited += 20) await tick(20);
+      while (isAlive(pid)) await tick();
       expect(isAlive(pid)).toBe(false);
       expect(isAlive(bystander.pid as number)).toBe(true);
       expect(existsSync(dir)).toBe(false);

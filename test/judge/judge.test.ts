@@ -90,6 +90,13 @@ describe("rewrites", () => {
     expect(await databasesNamed(`${PREFIX}run_`)).toEqual([]);
   });
 
+  it("waits for an attempt of every writer, however short the overlap is", async () => {
+    const result = await judgeRewrite(undefined, { baselineMs: 0, overlapMs: 0 });
+    const overlap = Object.values(result.runs[0]!.overlap);
+    expect(overlap).toHaveLength(certificates.oldWriters.length + certificates.newWriters.length);
+    for (const { successes } of overlap) expect(successes).toBeGreaterThan(0);
+  });
+
   it("one that does nothing hurts: everything is missing", async () => {
     const result = await judge({ [UPSTREAM]: migrationFile([]) }, { original });
     expect(result.verdict).toBe("hurts");

@@ -2,7 +2,7 @@ import { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ensureIndex } from "../../src/backfill/index-state.ts";
 import { withCopy } from "../../src/rehearsal/copy.ts";
-import { adminUrl, createTemplate, dropDatabase, sleep, withClient } from "../rehearsal/support.ts";
+import { adminUrl, createTemplate, dropDatabase, waitUntil, withClient } from "../rehearsal/support.ts";
 
 const TEMPLATE = "nf_test_index_tpl";
 let copies = 0;
@@ -29,6 +29,16 @@ const state = (url: string) =>
          FROM pg_index i WHERE i.indexrelid = to_regclass('nf_qty_idx')`,
       )
     ).rows,
+  );
+
+const buildStarted = (url: string) =>
+  withClient(url, (c) =>
+    waitUntil("the index build to start", async () => {
+      const { rowCount } = await c.query(
+        "SELECT 1 FROM pg_stat_progress_create_index WHERE index_relid = to_regclass('nf_qty_idx')",
+      );
+      return rowCount === 1;
+    }),
   );
 
 describe("ensureIndex", () => {
@@ -70,17 +80,24 @@ describe("ensureIndex", () => {
         await writer.query("BEGIN");
         await writer.query("INSERT INTO nf_items (qty) VALUES (1)");
         const build = builder.query(CREATE);
-        await sleep(300);
+        await buildStarted(url);
 
-        let outcome: string | undefined;
-        const ensured = ensure(url).then((o) => (outcome = o));
-        await sleep(300);
-        expect(outcome).toBeUndefined();
-
-        await writer.query("COMMIT");
-        await build;
-        await ensured;
+        let waits = 0;
+        const outcome = await withClient(url, (client) =>
+          ensureIndex({
+            client,
+            name: "nf_qty_idx",
+            createSql: CREATE,
+            waitMs: 2_000,
+            sleep: async () => {
+              waits++;
+              await writer.query("COMMIT");
+              await build;
+            },
+          }),
+        );
         expect(outcome).toBe("adopted");
+        expect(waits).toBe(1);
       } finally {
         await writer.end();
         await builder.end();
@@ -97,7 +114,7 @@ describe("ensureIndex", () => {
         await writer.query("BEGIN");
         await writer.query("INSERT INTO nf_items (qty) VALUES (1)");
         const build = builder.query(CREATE);
-        await sleep(300);
+        await buildStarted(url);
         await expect(ensure(url, CREATE, 100)).rejects.toThrow(/still being built/);
         await writer.query("COMMIT");
         await build;

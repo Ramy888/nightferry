@@ -84,8 +84,18 @@ describe("decide", () => {
   });
 
   it("does not take a writer that never finished a write as a pass", () => {
-    const overlap = { "old:save": stats(), "new:save": stats({ attempts: 0, successes: 0 }) };
+    const overlap = { "old:save": stats(), "new:save": stats({ successes: 0 }) };
     expect(reasonsFor({ overlap })).toEqual(["save of the next release never succeeded while both releases ran together"]);
+  });
+
+  it("refuses to decide when a writer made no attempt, during the migration or after it", () => {
+    const none = stats({ attempts: 0, successes: 0 });
+    expect(() => judge([goodRun(), goodRun({ overlap: { "old:save": stats(), "new:save": none } })])).toThrow(
+      "save of the next release made no attempt while both releases ran together, so nothing was measured",
+    );
+    expect(() => judge([goodRun({ writers: { save: none } })])).toThrow(
+      "save made no attempt while the migration ran, so nothing was measured",
+    );
   });
 
   it("does not take an overlap without writers or without agree answers as a pass", () => {

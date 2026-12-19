@@ -100,6 +100,13 @@ function writerFailures(errorsPerRun: Record<string, Record<string, number>>[], 
 const overlapErrors = ({ overlap }: RunResult): Record<string, Record<string, number>> =>
   Object.fromEntries(Object.entries(overlap).map(([name, { errors }]) => [name, errors]));
 
+/** No attempt says nothing about the migration, neither for it nor against it. */
+function requireAttempts(stats: Record<string, WriterStats>, when: string): void {
+  for (const [name, { attempts }] of Object.entries(stats)) {
+    if (attempts === 0) throw new Error(`${writerName(name)} made no attempt ${when}, so nothing was measured`);
+  }
+}
+
 function silentWriters({ overlap }: RunResult): string[] {
   const writers = Object.entries(overlap);
   if (writers.length === 0) return ["no writer ran after the migration"];
@@ -142,6 +149,10 @@ function blockedTooLong(runs: RunResult[], blockedMs: number, boundMs: number): 
 /** Turns the measurements into a verdict: safe only when no run gives a reason against it. */
 export function decide({ runs, before, templateRows, original }: Evidence): Decision {
   if (runs.length === 0) throw new RangeError("nothing was measured, so there is nothing to decide");
+  for (const { writers, overlap } of runs) {
+    requireAttempts(writers, "while the migration ran");
+    requireAttempts(overlap, "while both releases ran together");
+  }
   const compared = runs.map(({ schema }) => compareSchemas({ before, original: original ?? schema, rewritten: schema }));
   const missing = unique(compared.flatMap((differences) => differences.missing));
   const loosened = unique(compared.flatMap((differences) => differences.loosened));

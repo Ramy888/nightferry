@@ -260,6 +260,8 @@ export interface FakeGh {
   state(): GhState;
   update(patch: Partial<GhState>): void;
   merges(): string[][];
+  /** Written when a "hang" step has had its effect and hangs. */
+  hung: string;
 }
 
 const GH_SOURCE = `
@@ -322,8 +324,10 @@ if (step && (step.fail !== undefined || step.hang)) {
   if (step.effect && verb === "merge" && target()) target().state = "MERGED";
   if (step.head && target()) target().headRefOid = step.head;
   save();
-  if (step.hang) setInterval(() => {}, 1000);
-  else fail(step.fail);
+  if (step.hang) {
+    fs.writeFileSync(statePath + ".hung", "1");
+    setInterval(() => {}, 1000);
+  } else fail(step.fail);
 } else {
   main();
 }
@@ -339,6 +343,7 @@ export function makeFakeGh(dir: string, initial: Partial<GhState> = {}): FakeGh 
     state: read,
     update: (patch) => writeFileSync(path, JSON.stringify({ ...read(), ...patch })),
     merges: () => read().calls.filter((call) => call[1] === "merge"),
+    hung: `${path}.hung`,
   };
 }
 
