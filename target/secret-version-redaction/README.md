@@ -12,9 +12,29 @@ project. They come from Infisical outside any `ee/` folder, at two commits:
 
 ## What was adapted
 
-- `migrations/20260205204147_redact-secret-version-values.ts` is upstream's word for word, apart from its imports.
+- `migrations/20260205204147_redact-secret-version-values.ts` delivers upstream's schema and data, but is rewritten to run
+  while the app serves traffic; see below.
 - `writers.ts` holds the SQL Knex produces for upstream's DAL calls, not the services that make them. Where a service leaves
   a column of an insert undefined, Knex writes `DEFAULT`; the writers leave the column out, which stores the same.
+
+## How the migration runs online
+
+Upstream's version did everything in one transaction, so the index build and the checks of the foreign keys ran under the
+`ACCESS EXCLUSIVE` lock of the first `ALTER TABLE`. Now the migration runs outside a transaction, one step at a time:
+
+1. Each column is added by its own `ALTER TABLE`. `isRedacted` is `NOT NULL DEFAULT false` from the start: the running release
+   inserts versions without naming it, so without the default its rows would be `NULL`, or refused. Postgres keeps a constant
+   default in the catalog, so there is nothing to backfill, and the `updatedAt` trigger does not fire on old versions.
+2. The index on `parentVersionId` is built `CONCURRENTLY`.
+3. Each foreign key is added `NOT VALID` and then validated by a statement of its own, which lets writes through.
+
+A statement that takes a strong lock waits at most 100 ms for it, then lets the writes behind it pass and tries again, up to 50
+times. If a long transaction outlasts that, the migration fails; run it again and it continues with what is missing. An index
+that was left invalid is built again. After a killed process Knex may still hold its own migration lock, which
+`knex migrate:unlock` frees.
+
+`down` undoes the same steps one at a time. It drops the new columns and what the next release stored in them, as upstream's
+does, so it is only for when that release no longer runs.
 
 ## What is this project's own
 
