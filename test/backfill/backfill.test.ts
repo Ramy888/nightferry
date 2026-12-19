@@ -8,7 +8,7 @@ import {
   createTemplate,
   dropDatabase,
   holdLock,
-  sleep,
+  waitUntil,
   withClient,
 } from "../rehearsal/support.ts";
 
@@ -195,11 +195,18 @@ describe("runBackfill", () => {
         },
       });
       await inBatch;
-      const second = runBackfill({ url, plan: plan(), lockWaitMs: 5_000 });
-      await sleep(250);
-      release();
-      await first;
-      const result = await second;
+      let waits = 0;
+      const result = await runBackfill({
+        url,
+        plan: plan(),
+        lockWaitMs: 5_000,
+        sleep: async () => {
+          waits++;
+          release();
+          await first;
+        },
+      });
+      expect(waits).toBe(1);
       expect(result.alreadyFinished).toBe(true);
     }));
 
@@ -207,24 +214,19 @@ describe("runBackfill", () => {
     copy(async (url) => {
       const pauses: number[] = [];
       const lock = await holdLock(url, "ACCESS EXCLUSIVE");
-      let settled = false;
-      const run = runBackfill({
+      const result = await runBackfill({
         url,
         plan: plan(),
         lockTimeoutMs: 50,
         sleep: async (ms) => {
           pauses.push(ms);
-          await sleep(ms);
+          if (pauses.length === 3) await lock.release();
         },
-      }).finally(() => (settled = true));
-      await sleep(500);
-      expect(settled).toBe(false);
-      await lock.release();
-      const result = await run;
+      });
       expect(result.rows).toBe(ROWS);
-      expect(pauses.length).toBeGreaterThanOrEqual(2);
-      expect(pauses).toEqual([...pauses].sort((a, b) => a - b));
-      expect(pauses.at(-1)!).toBeGreaterThan(pauses[0]!);
+      expect(pauses).toHaveLength(3);
+      expect(pauses[1]!).toBeGreaterThan(pauses[0]!);
+      expect(pauses[2]!).toBeGreaterThan(pauses[1]!);
       expect(await unfilled(url)).toBe(0);
     }));
 
@@ -422,16 +424,8 @@ describe("runBackfill", () => {
     }));
 });
 
-async function waitUntil(what: string, check: () => Promise<boolean>, timeoutMs = 10_000) {
-  const deadline = Date.now() + timeoutMs;
-  while (!(await check())) {
-    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-    await sleep(25);
-  }
-}
-
-function spawnChild(url: string, forPlan: BackfillPlan) {
-  return spawn(process.execPath, [CHILD, url, JSON.stringify(forPlan), "25"], {
+function spawnChild(url: string, forPlan: BackfillPlan, holdAfter = 0) {
+  return spawn(process.execPath, [CHILD, url, JSON.stringify(forPlan), String(holdAfter)], {
     stdio: ["ignore", "pipe", "inherit"],
   });
 }
@@ -439,7 +433,7 @@ function spawnChild(url: string, forPlan: BackfillPlan) {
 /** Runs the backfill in a child process and SIGKILLs it once `batches` have committed. */
 function runUntilKilled(url: string, forPlan: BackfillPlan, batches: number): Promise<number> {
   return new Promise((resolve, reject) => {
-    const child = spawnChild(url, forPlan);
+    const child = spawnChild(url, forPlan, batches);
     let seen = 0;
     let killed = false;
     child.stdout.setEncoding("utf8");

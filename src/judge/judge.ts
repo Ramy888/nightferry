@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import type { Client } from "pg";
 import { migrateTo } from "../../target/migrate.ts";
-import { quoteIdent } from "../rehearsal/copy.ts";
+import { quoteIdent, withCopy } from "../rehearsal/copy.ts";
 import { close, connect, databaseUrl, defaultSleep, messageOf } from "../rehearsal/db.ts";
 import { rehearse } from "../rehearsal/rehearse.ts";
 import { startWriters, type WriterStats, type WriteStatement } from "../rehearsal/writers.ts";
@@ -16,12 +16,15 @@ export interface JudgeResult extends Decision {
   target: string;
   rows: number;
   runs: RunResult[];
+  /** What the original leaves behind without writers; only there when it completed in none of the runs. */
+  quietSchema?: Schema;
 }
 
 /** The part of the original's result that a rewrite is held against. */
 export interface OriginalResult {
   target: string;
   runs: { outcome: { status: "completed" | "failed" }; schema: Schema }[];
+  quietSchema?: Schema;
 }
 
 export interface JudgeSettings {
@@ -73,6 +76,7 @@ function requireConnection(stats: Record<string, WriterStats>): void {
 async function runTogether(url: string, statements: WriteStatement[], overlapMs: number, sleep: (ms: number) => Promise<void>) {
   const writers = await startWriters({ url, statements, pauseMs: PAUSE_MS, sleep });
   await sleep(overlapMs);
+  // However short the overlap was, this waits, up to a limit, until every writer has finished an attempt.
   await writers.settle();
   const stats = await writers.stop();
   requireConnection(stats);
@@ -144,20 +148,41 @@ async function readTemplate(options: JudgeOptions, rows: number): Promise<Templa
   });
 }
 
+/** Throws what Postgres answered; returns the message of a migration that failed outside SQL. */
+async function runMigrations({ root, target }: JudgeOptions, url: string): Promise<string | undefined> {
+  try {
+    await migrateTo(url, join(root, target.migrations), "latest");
+    return undefined;
+  } catch (error) {
+    if (isLostConnection(error)) throw new Error(`lost the connection to Postgres during the migration: ${messageOf(error)}`);
+    if (sqlstateOf(error) !== undefined) throw error;
+    return messageOf(error);
+  }
+}
+
+/** The schema the migrations leave when nothing writes meanwhile; undefined when they fail even then. */
+async function readQuietSchema(options: JudgeOptions, template: string): Promise<Schema | undefined> {
+  const { adminUrl, prefix = "nf_", target, sha } = options;
+  const name = databaseName(prefix, "quiet", target, sha.slice(0, 8));
+  return withCopy({ adminUrl, template, name }, async (url) => {
+    try {
+      if ((await runMigrations(options, url)) !== undefined) return undefined;
+    } catch (error) {
+      if (sqlstateOf(error) === undefined) throw error;
+      return undefined;
+    }
+    return withClient(url, readSchema);
+  });
+}
+
 async function runOnce(options: JudgeOptions, template: Template, run: number): Promise<RunResult> {
-  const { target, root, sha, adminUrl, prefix = "nf_", overlapMs = 3000, baselineMs = 2000, sleep = defaultSleep } = options;
+  const { target, sha, adminUrl, prefix = "nf_", overlapMs = 3000, baselineMs = 2000, sleep = defaultSleep } = options;
   const together = [...prefixed("old:", target.oldWriters), ...prefixed("new:", target.newWriters)];
   let failedOutsideSql: string | undefined;
 
   // `rehearse` takes an error without an SQLSTATE as its own failure, but a migration that throws one is a bad migration.
   const migrate = async (url: string) => {
-    try {
-      await migrateTo(url, join(root, target.migrations), "latest");
-    } catch (error) {
-      if (isLostConnection(error)) throw new Error(`lost the connection to Postgres during the migration: ${messageOf(error)}`);
-      if (sqlstateOf(error) !== undefined) throw error;
-      failedOutsideSql = messageOf(error);
-    }
+    failedOutsideSql = await runMigrations(options, url);
   };
 
   const measureAfter = async (url: string): Promise<AfterMigration> => {
@@ -198,8 +223,9 @@ function originalSchema({ original, target }: JudgeOptions): Schema | undefined 
   if (original === undefined) return undefined;
   if (original.target !== target.name) throw new Error(`the original's result is for ${original.target}, not for ${target.name}`);
   const completed = original.runs.find(({ outcome }) => outcome.status === "completed");
-  if (completed === undefined) throw new Error("the original migration never completed, so what a rewrite must deliver is not known");
-  return completed.schema;
+  const schema = completed?.schema ?? original.quietSchema;
+  if (schema === undefined) throw new Error("the original migration never completed, so what a rewrite must deliver is not known");
+  return schema;
 }
 
 const describeRun = ({ outcome, durationMs, longestBlockedWriteMs, baselineMaxMs, overlap }: RunResult): string => {
@@ -229,5 +255,9 @@ export async function judgeMigration(options: JudgeOptions): Promise<JudgeResult
     `verdict ${decision.verdict}: ${decision.reasons.length} reasons, ` +
       `blocked ${Math.round(decision.blockedMs)} ms, bound ${Math.round(decision.boundMs)} ms`,
   );
-  return { target: target.name, rows, runs: results, ...decision };
+  const result: JudgeResult = { target: target.name, rows, runs: results, ...decision };
+  if (original !== undefined || results.some(({ outcome }) => outcome.status === "completed")) return result;
+  const quietSchema = await readQuietSchema(options, template.name);
+  report(`no run completed; without writers the migration ${quietSchema === undefined ? "failed too" : "completed, and its schema is kept"}`);
+  return quietSchema === undefined ? result : { ...result, quietSchema };
 }

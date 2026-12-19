@@ -216,7 +216,19 @@ describe("the judge command", () => {
     await refuse(argumentsFor(repo.sha, "--original", original), /--original is not a readable result of the judge \(ENOENT\)/);
     writeFileSync(original, "{}");
     await refuse(argumentsFor(repo.sha, "--original", original), /--original is not a readable result/);
+    writeFileSync(original, JSON.stringify({ target: "certificates", runs: [], quietSchema: { certificates: {} } }));
+    await refuse(argumentsFor(repo.sha, "--original", original), /--original is not a readable result/);
     rmSync(original);
+  });
+
+  it("holds a rewrite against the quiet schema of an original that never completed", async () => {
+    const original = join(folder, "original.json");
+    const wanted = { oid: 1, columns: {}, indexes: [], constraints: [], triggers: [] };
+    writeFileSync(original, JSON.stringify({ target: "certificates", runs: [], quietSchema: { wanted } }));
+    const { code, errors } = await inProcess(argumentsFor(repo.sha, "--original", original));
+    rmSync(original);
+    expect({ code, errors }).toEqual({ code: 0, errors: [] });
+    expect(JSON.parse(readFileSync(out, "utf8"))).toMatchObject({ missing: ["table wanted was not created"] });
   });
 
   it("says so without the URL when there is no database or it cannot be reached", async () => {

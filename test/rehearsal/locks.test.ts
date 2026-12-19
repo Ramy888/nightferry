@@ -3,10 +3,13 @@ import { withCopy } from "../../src/rehearsal/copy.ts";
 import { relfilenodes, watchLocks } from "../../src/rehearsal/locks.ts";
 import {
   adminUrl,
+  countLooks,
   createTemplate,
   dropDatabase,
   holdLock,
   sleep,
+  waitUntil,
+  waitUntilBlocked,
   withClient,
 } from "./support.ts";
 
@@ -26,14 +29,16 @@ const copy = <T>(use: (url: string) => Promise<T>) =>
     use,
   );
 
-/** Watches while `holder` blocks one insert for about 200 ms. */
+/** Watches until it has seen one insert blocked for at least 100 ms. */
 async function watchBlocked(url: string, ...modes: string[]) {
-  const watch = await watchLocks({ url, everyMs: 20 });
+  const looks = countLooks(20);
+  const watch = await watchLocks({ url, everyMs: 20, sleep: looks.sleep });
   const lock = await holdLock(url, ...modes);
   const blocked = withClient(url, (c) =>
     c.query("INSERT INTO nf_items (qty) VALUES (1)"),
   );
-  await sleep(200);
+  await waitUntilBlocked(url, 100);
+  await looks.next();
   await lock.release();
   await blocked;
   return watch.stop();
@@ -56,24 +61,41 @@ describe("watchLocks", () => {
 
   it("records nothing when nobody blocks anybody", () =>
     copy(async (url) => {
-      const watch = await watchLocks({ url, everyMs: 10 });
+      const looks = countLooks(10);
+      const watch = await watchLocks({ url, everyMs: 10, sleep: looks.sleep });
       await withClient(url, (c) => c.query("INSERT INTO nf_items (qty) VALUES (1)"));
-      await sleep(50);
+      await looks.next();
       expect(await watch.stop()).toEqual({});
     }));
 
   it("throws from stop() when the watch lost its connection", () =>
     copy(async (url) => {
-      const watch = await watchLocks({ url, everyMs: 10 });
-      await sleep(30);
-      await withClient(url, (c) =>
-        c.query(
-          `SELECT pg_terminate_backend(pid) FROM pg_stat_activity
-           WHERE datname = current_database() AND pid <> pg_backend_pid()
-             AND query LIKE '%pg_blocking_pids%'`,
-        ),
-      );
-      await sleep(80);
+      let looked!: () => void;
+      const firstLook = new Promise<void>((resolve) => (looked = resolve));
+      let lookAgain!: () => void;
+      const gate = new Promise<void>((resolve) => (lookAgain = resolve));
+      const watch = await watchLocks({
+        url,
+        everyMs: 10,
+        sleep: () => {
+          looked();
+          return gate;
+        },
+      });
+      await firstLook;
+      await withClient(url, async (c) => {
+        const others = "FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid()";
+        const { rowCount } = await c.query(
+          `SELECT pg_terminate_backend(pid) ${others} AND query LIKE '%pg_blocking_pids%'`,
+        );
+        expect(rowCount).toBe(1);
+        await waitUntil("the watch's session to end", async () =>
+          (await c.query(`SELECT 1 ${others} AND query LIKE '%pg_blocking_pids%'`)).rowCount === 0,
+        );
+      });
+      lookAgain();
+      // stop() before the loop goes on would end it without another look.
+      await sleep(0);
       await expect(watch.stop()).rejects.toThrow();
     }));
 

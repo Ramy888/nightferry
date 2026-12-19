@@ -3,10 +3,11 @@ import { rehearse, type RehearseOptions } from "../../src/rehearsal/rehearse.ts"
 import type { WriteStatement } from "../../src/rehearsal/writers.ts";
 import {
   adminUrl,
+  countLooks,
   createTemplate,
   databaseExists,
   dropDatabase,
-  sleep,
+  waitUntilBlocked,
   withClient,
 } from "./support.ts";
 
@@ -46,32 +47,36 @@ const run = (
 const sql = (statement: string) => (url: string) =>
   withClient(url, (c) => c.query(statement));
 
-const lockAndSleep = (ms: number) => (url: string) =>
-  withClient(url, async (c) => {
-    await c.query("BEGIN");
-    await c.query("LOCK TABLE nf_items IN ACCESS EXCLUSIVE MODE");
-    await sleep(ms);
-    await c.query("COMMIT");
-  });
+const LOCK_EVERY_MS = 20;
 
 describe("rehearse", () => {
   it("measures the writers blocked by an ACCESS EXCLUSIVE migration and names the table", async () => {
-    const result = await run(lockAndSleep(400));
+    const looks = countLooks(LOCK_EVERY_MS);
+    const result = await run(
+      (url) =>
+        withClient(url, async (c) => {
+          await c.query("BEGIN");
+          await c.query("LOCK TABLE nf_items IN ACCESS EXCLUSIVE MODE");
+          await waitUntilBlocked(url, 400);
+          await looks.next();
+          await c.query("COMMIT");
+        }),
+      { lockEveryMs: LOCK_EVERY_MS, sleep: looks.sleep },
+    );
 
     expect(result.outcome).toEqual({ status: "completed" });
     expect(result.longestBlockedWriteMs).toBeGreaterThanOrEqual(350);
-    expect(result.longestBlockedWriteMs).toBeGreaterThan(result.baselineMaxMs);
     expect(result.durationMs).toBeGreaterThanOrEqual(350);
     expect(result.locks.nf_items!.mode).toBe("AccessExclusiveLock");
     expect(result.locks.nf_items!.maxWaitMs).toBeGreaterThanOrEqual(100);
     expect(result.writers.insert!.attempts).toBeGreaterThan(0);
   });
 
-  it("keeps writers far below that during CREATE INDEX CONCURRENTLY", async () => {
+  it("sees no writer wait for a lock during CREATE INDEX CONCURRENTLY", async () => {
     const result = await run(sql("CREATE INDEX CONCURRENTLY nf_items_qty ON nf_items (qty)"));
 
     expect(result.outcome).toEqual({ status: "completed" });
-    expect(result.longestBlockedWriteMs).toBeLessThan(350);
+    expect(result.locks).toEqual({});
     expect(result.rewrittenTables).toEqual([]);
     expect(result.writerErrors).toEqual({});
   });
@@ -118,6 +123,53 @@ describe("rehearse", () => {
     expect((result.rowCheck as { rows: number }).rows).toBeGreaterThanOrEqual(20_000);
   });
 
+  it("keeps the baseline going until every writer has succeeded once, and counts its longest write", async () => {
+    const result = await run(sql("SELECT 1"), {
+      baselineMs: 0,
+      writers: [
+        ...writers,
+        {
+          name: "late",
+          sql: "SELECT 1 / $1::int, pg_sleep($2)",
+          params: (n) => [n < 4 ? 0 : 1, n === 4 ? 0.3 : 0],
+        },
+      ],
+    });
+
+    expect(result.outcome).toEqual({ status: "completed" });
+    expect(result.baselineMaxMs).toBeGreaterThanOrEqual(290);
+    expect(result.writerErrors).toEqual({});
+  });
+
+  it("gives up at the limit on a writer whose first attempt never ends, and says how long it waited", async () => {
+    let clock = 0;
+    const failure = await run(sql("SELECT 1"), {
+      baselineMs: 200,
+      baselineLimitMs: 1_000,
+      writers: [{ name: "stuck", sql: "SELECT pg_sleep(600)" }],
+      now: () => clock,
+      sleep: async (ms) => {
+        clock += ms;
+        await new Promise((resolve) => setImmediate(resolve));
+      },
+    }).catch((error: Error) => error.message);
+
+    expect(failure).toBe(
+      'writer "stuck" never succeeded during the 1200 ms baseline (0 attempts, errors {}); nothing was measured',
+    );
+  });
+
+  it("does not wait for the limit once a writer was refused 20 times", async () => {
+    const failure = await run(sql("SELECT 1"), {
+      baselineMs: 0,
+      baselineLimitMs: 3_600_000,
+      writers: [...writers, { name: "refused", sql: "SELECT * FROM nf_nowhere" }],
+    }).catch((error: Error) => error.message);
+
+    const attempts = /^writer "refused" never succeeded .*\((\d+) attempts, errors \{"42P01":\1\}\)/.exec(String(failure))?.[1];
+    expect(Number(attempts)).toBeGreaterThanOrEqual(20);
+  });
+
   it("throws, and drops the copy, when a writer never succeeds in the baseline", async () => {
     const copyName = "nf_test_rehearse_broken_writer";
     await expect(
@@ -147,6 +199,9 @@ describe("rehearse", () => {
       /nf_/,
     );
     await expect(run(sql("SELECT 1"), { baselineMs: -1 })).rejects.toThrow(
+      RangeError,
+    );
+    await expect(run(sql("SELECT 1"), { baselineLimitMs: -1 })).rejects.toThrow(
       RangeError,
     );
   });

@@ -14,6 +14,7 @@ import {
 } from "./locks.ts";
 import {
   startWriters,
+  type Writers,
   type WriteStatement,
   type WriterStats,
 } from "./writers.ts";
@@ -25,6 +26,8 @@ export interface RehearseOptions {
   writers: WriteStatement[];
   migrate: (url: string) => Promise<unknown>;
   baselineMs: number;
+  /** How much longer the baseline may last while a writer has not succeeded yet. */
+  baselineLimitMs?: number;
   /** Runs on the copy after the writers have stopped; its answer must be JSON. */
   rowCheck?: (url: string) => Promise<unknown>;
   pauseMs?: number;
@@ -50,12 +53,19 @@ export interface RehearsalResult {
 }
 
 const SQLSTATE = /^[0-9A-Z]{5}$/;
+const BASELINE_LIMIT_MS = 10_000;
+const BASELINE_POLL_MS = 5;
+/** A writer refused this often without one success is broken, not slow. */
+const HOPELESS_ATTEMPTS = 20;
 
 export async function rehearse(
   options: RehearseOptions,
 ): Promise<RehearsalResult> {
   if (!(options.baselineMs >= 0)) {
     throw new RangeError("baselineMs must not be negative");
+  }
+  if (!((options.baselineLimitMs ?? BASELINE_LIMIT_MS) >= 0)) {
+    throw new RangeError("baselineLimitMs must not be negative");
   }
   return withCopy(
     {
@@ -82,9 +92,7 @@ async function measure(
   });
   let watch: LockWatch | undefined;
   try {
-    await sleep(options.baselineMs);
-    const baseline = writers.snapshot();
-    requireBaseline(baseline, options.baselineMs);
+    const baseline = await measureBaseline(writers, options, now, sleep);
     const before = await readFilenodes(url);
 
     writers.mark();
@@ -117,17 +125,30 @@ async function measure(
   }
 }
 
-function requireBaseline(
-  baseline: Record<string, WriterStats>,
-  baselineMs: number,
-): void {
-  for (const [name, stats] of Object.entries(baseline)) {
-    if (stats.successes === 0) {
+async function measureBaseline(
+  writers: Writers,
+  { baselineMs, baselineLimitMs = BASELINE_LIMIT_MS }: RehearseOptions,
+  now: () => number,
+  sleep: (ms: number) => Promise<void>,
+): Promise<Record<string, WriterStats>> {
+  const began = now();
+  await sleep(baselineMs);
+  const deadline = now() + baselineLimitMs;
+  for (;;) {
+    const baseline = writers.snapshot();
+    const silent = Object.entries(baseline).filter(([, s]) => s.successes === 0);
+    if (silent.length === 0) return baseline;
+    const failed =
+      silent.find(([, s]) => s.attempts >= HOPELESS_ATTEMPTS) ??
+      (now() >= deadline ? silent[0] : undefined);
+    if (failed !== undefined) {
+      const [name, stats] = failed;
       throw new Error(
-        `writer "${name}" never succeeded during the ${baselineMs} ms baseline ` +
+        `writer "${name}" never succeeded during the ${Math.round(now() - began)} ms baseline ` +
           `(${stats.attempts} attempts, errors ${JSON.stringify(stats.errors)}); nothing was measured`,
       );
     }
+    await sleep(BASELINE_POLL_MS);
   }
 }
 
