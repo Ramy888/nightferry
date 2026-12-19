@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createProviderFromModel } from "@future-agi/omega-core";
 import { createCrewModel, MODELS } from "../../src/crew/models.ts";
 
 type Answer = number | "reset" | { status: number; retryAfter?: string; detail?: string; afterMs?: number };
@@ -13,12 +14,15 @@ const silence = (ms: number, signal: AbortSignal) =>
 /** A fake NVIDIA: each model plays its answers in order, then repeats the last one. */
 function world(script: Partial<Record<string, Answer[]>>) {
   const asked: string[] = [];
+  const bodies: Record<string, unknown>[] = [];
   const waits: number[] = [];
   const lines: string[] = [];
   let clock = 0;
   const fetch = (async (_url: unknown, init?: { body?: unknown; signal?: AbortSignal }) => {
-    const { model } = JSON.parse(String(init?.body)) as { model: string };
+    const sent = JSON.parse(String(init?.body)) as { model: string };
+    const { model } = sent;
     asked.push(model);
+    bodies.push(sent);
     const steps = script[model] ?? [200];
     const step = steps.length > 1 ? steps.shift()! : steps[0]!;
     if (step === "reset") {
@@ -52,10 +56,24 @@ function world(script: Partial<Record<string, Answer[]>>) {
     },
   });
   const ask = async () => (await model.provider.generate({ messages: [{ role: "user", content: "hi" }] } as never)).content;
-  return { model, ask, asked, waits, lines };
+  return { model, ask, asked, bodies, waits, lines };
 }
 
 const [ULTRA, SUPER, LIGHTNING] = MODELS;
+
+const BRIEFLY = { enable_thinking: true, reasoning_budget: 3000 };
+const NOT_AT_ALL = { enable_thinking: false };
+
+/** The body Omega itself makes of a request, without the crew's part. */
+async function omegaBody(name: string, request: unknown): Promise<unknown> {
+  let body: unknown;
+  const fetch = (async (_url: unknown, init?: { body?: unknown }) => {
+    body = JSON.parse(String(init?.body));
+    return Response.json({ id: "x", model: name, choices: [{ index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" }] });
+  }) as typeof globalThis.fetch;
+  await createProviderFromModel(`nvidia:${name}`, { apiKey: "k", retry: false, oneKey: false, fetch }).generate(request as never);
+  return body;
+}
 
 describe("createCrewModel", () => {
   it("asks Nemotron 3 Ultra first and says who answered", async () => {
@@ -74,6 +92,35 @@ describe("createCrewModel", () => {
       expect(w.waits).toEqual([2000, 4000]);
     },
   );
+
+  it.each([[ULTRA, BRIEFLY], [SUPER, BRIEFLY], [LIGHTNING, NOT_AT_ALL]])(
+    "tells %s how much to think and leaves the rest of Omega's request alone",
+    async (name, thinking) => {
+      const request = {
+        messages: [{ role: "system", content: "Review." }, { role: "user", content: "the change – “é”" }],
+        tools: [{ name: "file.read", description: "Reads a file", inputSchema: { type: "object", properties: { path: { type: "string" } } } }],
+        maxOutputTokens: 16_000,
+        temperature: 0.2,
+      };
+      const before = MODELS.slice(0, MODELS.indexOf(name));
+      const w = world(Object.fromEntries(before.map((other) => [other, [404]])));
+      await w.model.provider.generate(request as never);
+      expect(w.bodies.at(-1)).toEqual({ ...(await omegaBody(name, request) as object), chat_template_kwargs: thinking });
+    },
+  );
+
+  it("sends each model its own thinking through retries and fallbacks", async () => {
+    const w = world({ [ULTRA]: [503, 404], [SUPER]: ["reset", 404], [LIGHTNING]: [429, 200] });
+    expect(await w.ask()).toBe(`from ${LIGHTNING}`);
+    expect(w.bodies.map((body) => [body["model"], body["chat_template_kwargs"]])).toEqual([
+      [ULTRA, BRIEFLY],
+      [ULTRA, BRIEFLY],
+      [SUPER, BRIEFLY],
+      [SUPER, BRIEFLY],
+      [LIGHTNING, NOT_AT_ALL],
+      [LIGHTNING, NOT_AT_ALL],
+    ]);
+  });
 
   it("logs only the waits longer than 30 s, with the model's name", async () => {
     const w = world({ [ULTRA]: [{ status: 429, retryAfter: "90" }, 429, 200] });

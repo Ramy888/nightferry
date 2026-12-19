@@ -110,6 +110,8 @@ The [models](src/crew/models.ts), in fallback order:
 2. `nvidia/nemotron-3.5-super-vl-120b-a12b`
 3. `nvidia/nemotron-3.5-lightning-30b-a3b`
 
+Ultra and Super think on a budget of 3,000 tokens and Lightning does not think, because without a limit a model can spend its whole answer on thinking.
+
 A model that is busy or out of reach is asked again for about ten minutes before the next one takes over. A refused key does not fall back. Tirion uses the model of its own settings, or the one its variables name.
 
 ## What it will not do

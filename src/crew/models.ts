@@ -1,6 +1,7 @@
 import {
   createProviderFromModel,
   createRetryingModelProvider,
+  globalModelFetch,
   isTransientModelError,
   modelErrorHttpStatus,
   withModelFallbacks,
@@ -14,6 +15,17 @@ export const MODELS = [
   "nvidia/nemotron-3.5-super-vl-120b-a12b",
   "nvidia/nemotron-3.5-lightning-30b-a3b",
 ] as const;
+
+type ModelName = (typeof MODELS)[number];
+
+const BRIEF_THINKING = { enable_thinking: true, reasoning_budget: 3000 };
+// Left alone, Super and Lightning think until their output limit and never answer. Super answers well on a budget;
+// Lightning rambles on in its answer with one, so it does not think. Ultra is unmeasured and treated like Super.
+const THINKING: Record<ModelName, object> = {
+  "nvidia/nemotron-3-ultra-550b-a55b": BRIEF_THINKING,
+  "nvidia/nemotron-3.5-super-vl-120b-a12b": BRIEF_THINKING,
+  "nvidia/nemotron-3.5-lightning-30b-a3b": { enable_thinking: false },
+};
 
 export interface CrewModel {
   provider: ModelProvider;
@@ -63,10 +75,18 @@ function describe(error: unknown): string {
   return detail ? `HTTP ${status}: ${detail}` : `HTTP ${status}`;
 }
 
+/** Omega's `extraBody` is sent nested under `extra_body`, so the field is put at the top of the body here. */
+function withThinking(name: ModelName, fetch: typeof globalThis.fetch): typeof globalThis.fetch {
+  return (input, init) => {
+    const body = JSON.parse(String(init?.body)) as object;
+    return fetch(input, { ...init, body: JSON.stringify({ ...body, chat_template_kwargs: THINKING[name] }) });
+  };
+}
+
 /** One model that is asked again for up to ten minutes while it is busy or cannot be reached. */
-function patient(name: string, options: CrewModelOptions, answered: (name: string) => void): ModelProvider {
-  const { apiKey, log, fetch, sleep = defaultSleep, now = Date.now } = options;
-  const asked = createProviderFromModel(`nvidia:${name}`, { apiKey, retry: false, oneKey: false, ...STREAM_LIMITS, ...(fetch ? { fetch } : {}) });
+function patient(name: ModelName, options: CrewModelOptions, answered: (name: string) => void): ModelProvider {
+  const { apiKey, log, fetch = globalModelFetch(), sleep = defaultSleep, now = Date.now } = options;
+  const asked = createProviderFromModel(`nvidia:${name}`, { apiKey, retry: false, oneKey: false, ...STREAM_LIMITS, fetch: withThinking(name, fetch) });
   return {
     id: asked.id,
     supports: asked.supports,
