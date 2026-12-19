@@ -64,6 +64,29 @@ describe("runTirion", () => {
     expect(existsSync(r.files.pid)).toBe(false);
   });
 
+  it("passes the hooks file and the hosts it may reach, and only when it is given them", async () => {
+    const r = rig({ hooksConfig: "/outside/hooks.json", allowNetwork: ["registry.npmjs.org", "github.com"] });
+    await runTirion(r.options);
+    const [call] = r.fake.calls();
+    expect(call?.args.slice(-3)).toEqual(["--hooks-config", "@/outside/hooks.json", "--allow-network=registry.npmjs.org,github.com"]);
+    expect(call?.args.slice(0, -3)).toContain("--result-file");
+  });
+
+  it("adds nothing for an empty host list, and one flag for a hooks file alone", async () => {
+    const none = rig({ allowNetwork: [] });
+    await runTirion(none.options);
+    expect(none.fake.calls()[0]?.args.at(-1)).toBe(none.files.result);
+    const hooks = rig({ hooksConfig: "/outside/hooks.json" });
+    await runTirion(hooks.options);
+    expect(hooks.fake.calls()[0]?.args.slice(-2)).toEqual(["--hooks-config", "@/outside/hooks.json"]);
+  });
+
+  it.each([["a,b"], [""], ["host name"], ["--x"], ["a=b"]])("refuses the host %j before starting anything", async (host) => {
+    const r = rig({ allowNetwork: [host] });
+    await expect(runTirion(r.options)).rejects.toThrow(RangeError);
+    expect(r.fake.calls()).toHaveLength(0);
+  });
+
   it("keeps Tirion's output in a log file, outside the worktree", async () => {
     const r = rig();
     r.fake.script([drop, drop, { do: "silent", code: 1 }]);

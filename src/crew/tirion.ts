@@ -27,6 +27,10 @@ export interface TirionOptions {
   env?: NodeJS.ProcessEnv;
   /** Tirion is killed this long after it starts if it has not ended on its own. Default: its own timeout plus a minute. */
   killAfterMs?: number;
+  /** A hooks file (see approve.ts) that decides what Tirion may do instead of denying everything that asks. */
+  hooksConfig?: string;
+  /** Hosts Tirion may reach. */
+  allowNetwork?: readonly string[];
   /** Dropped provider connections resumed before giving up. Default 5. */
   resumes?: number;
   /** First wait before a resume; it doubles. Default 20 s. */
@@ -73,6 +77,7 @@ interface Ended {
 const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const DROPPED = /provider stream failed/i;
 const TIMED_OUT = /time(d)?[ _-]?out/i;
+const HOST = /^[A-Za-z0-9*][A-Za-z0-9.*-]*$/;
 const GONE_POLLS = 100;
 const DEFAULT_RESUMES = 5;
 const DEFAULT_RESUME_WAIT_MS = 20_000;
@@ -196,6 +201,8 @@ function tirionArgs(options: TirionOptions, files: TirionFiles): string[] {
     "--timeout", String(options.timeoutSeconds),
     "--max-model-requests", String(options.maxModelRequests),
     "--result-file", files.result,
+    ...(options.hooksConfig ? ["--hooks-config", `@${options.hooksConfig}`] : []),
+    ...(options.allowNetwork?.length ? [`--allow-network=${options.allowNetwork.join(",")}`] : []),
   ];
 }
 
@@ -265,6 +272,9 @@ export async function runTirion(options: TirionOptions): Promise<TirionResult> {
   const files = tirionFiles(options.dir, options.sessionId);
   if (!(options.timeoutSeconds > 0) || !(options.maxModelRequests > 0)) {
     throw new RangeError("timeoutSeconds and maxModelRequests must be greater than zero");
+  }
+  for (const host of options.allowNetwork ?? []) {
+    if (!HOST.test(host)) throw new RangeError(`"${host}" is not a host name`);
   }
   const now = options.now ?? Date.now;
   const began = now();

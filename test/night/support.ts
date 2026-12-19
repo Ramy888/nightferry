@@ -17,6 +17,8 @@ export const STAGE_NAMES: ReadonlyArray<readonly [name: string, role: string]> =
 
 export const unit = (id: string): Unit => ({ id, title: `Unit ${id}` });
 
+export type Verdict = (unit: Unit, round: number) => Check;
+
 export interface Rig {
   dir: string;
   store: SqliteDurableRunStore;
@@ -92,4 +94,31 @@ export async function openRig(dir: string, options: { hangOn?: string } = {}): P
     effects: () => (existsSync(join(dir, "effects.txt")) ? readFileSync(join(dir, "effects.txt"), "utf8").split("\n").filter(Boolean) : []),
     close: () => store.close(),
   };
+}
+
+/**
+ * plan, rewrite, rehearse. The rewrite is done in a round once it has run that many times; the rehearsal is open until it has
+ * run that many times, and then `verdict` says what it found. `before` runs at the start of every check of the rewrite.
+ */
+export function roundStages(
+  rig: Rig,
+  verdict: Verdict,
+  before: (unitId: string, round: number) => Promise<void> = async () => {},
+): Stage[] {
+  const [plan, rehearse, rewrite] = rig.stages as [Stage, Stage, Stage];
+  const ran = (u: Unit, stage: string) => rig.effects().filter((effect) => effect === `${u.id}/${stage}`).length;
+  return [
+    plan,
+    {
+      ...rewrite,
+      check: async (u, round): Promise<Check> => {
+        await before(u.id, round);
+        return ran(u, "rewrite") >= round ? { state: "done", evidence: `rewrite ran for round ${round}` } : { state: "open" };
+      },
+    },
+    {
+      ...rehearse,
+      check: async (u, round): Promise<Check> => (ran(u, "rehearse") < round ? { state: "open" } : verdict(u, round)),
+    },
+  ];
 }

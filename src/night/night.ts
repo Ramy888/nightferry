@@ -15,17 +15,19 @@ export interface Unit {
 export type Check =
   | { state: "done"; evidence: string }
   | { state: "waiting"; reason: string }
+  /** Sends the unit back to the earlier stage named `to` and starts the next round there. */
+  | { state: "back"; to: string; reason: string }
   | { state: "open" };
 
 export interface Stage {
   name: string;
   role: string;
   /** Reads evidence outside Omega (git, files, the database, GitHub). The only thing that marks a stage done. */
-  check(unit: Unit): Promise<Check>;
-  agent(unit: Unit): AgentSpec;
-  input(unit: Unit): string | Promise<string>;
+  check(unit: Unit, round: number): Promise<Check>;
+  agent(unit: Unit, round: number): AgentSpec;
+  input(unit: Unit, round: number): string | Promise<string>;
   /** Runs before a stage is handed out again after an interrupted or failed attempt, e.g. to wait for an orphaned child process. */
-  recover?(unit: Unit): Promise<void>;
+  recover?(unit: Unit, round: number): Promise<void>;
 }
 
 export interface UnitResult {
@@ -44,6 +46,8 @@ export interface NightOptions {
   workerId?: string;
   /** Per stage, counted from the runs in the store. Default 3. */
   maxAttempts?: number;
+  /** A unit sent back would start a round beyond this one and is parked instead. Default 4. */
+  maxRounds?: number;
   /** A run still `running` this long after its last heartbeat belongs to a dead process. Default 30 s. */
   recoverStaleAfterMs?: number;
   sleep?: (ms: number) => Promise<void>;
@@ -58,6 +62,7 @@ interface Context {
   log: NightLog;
   workerId: string;
   maxAttempts: number;
+  maxRounds: number;
   staleAfterMs: number;
   sleep: (ms: number) => Promise<void>;
   now: () => number;
@@ -68,6 +73,7 @@ type Outcome =
   | { kind: "done" }
   | { kind: "waiting"; reason: string }
   | { kind: "parked"; reason: string }
+  | { kind: "back"; to: string; reason: string }
   | { kind: "stopped" }
   | { kind: "retry" }
   | { kind: "open" };
@@ -75,6 +81,7 @@ type Outcome =
 interface StageState {
   unit: Unit;
   stage: Stage;
+  round: number;
   /** Failed attempts that left no run in the store (a throwing check, recover or agent). */
   withoutRun: number;
   reason: string | undefined;
@@ -84,6 +91,7 @@ interface StageState {
 
 const ID_PATTERN = /^[a-z0-9-]+$/;
 const DEFAULT_STALE_AFTER_MS = 30_000;
+const DEFAULT_MAX_ROUNDS = 4;
 const SETTLE_ROUNDS = 3;
 const RETRY: Outcome = { kind: "retry" };
 const OPEN: Outcome = { kind: "open" };
@@ -106,6 +114,8 @@ function validate(options: NightOptions): void {
   }
   const attempts = options.maxAttempts ?? 3;
   if (!Number.isInteger(attempts) || attempts < 1) throw new Error("maxAttempts must be a positive integer");
+  const rounds = options.maxRounds ?? DEFAULT_MAX_ROUNDS;
+  if (!Number.isInteger(rounds) || rounds < 1) throw new Error("maxRounds must be a positive integer");
 }
 
 /**
@@ -120,10 +130,28 @@ export function isInterrupted(run: DurableRunRecord): boolean {
   );
 }
 
-async function stageRuns(store: DurableRunStore, unit: string, stage: string): Promise<DurableRunRecord[]> {
+/** Runs written before rounds existed carry none and belong to round 1. */
+function roundOf(run: DurableRunRecord): number {
+  const round = run.metadata?.["round"];
+  return typeof round === "number" && Number.isInteger(round) && round >= 1 ? round : 1;
+}
+
+async function highestRound(store: DurableRunStore, unit: string): Promise<number> {
   const runs = await store.list();
   return runs
-    .filter((run) => run.metadata?.["unit"] === unit && run.metadata?.["stage"] === stage)
+    .filter((run) => run.metadata?.["unit"] === unit)
+    .reduce((highest, run) => Math.max(highest, roundOf(run)), 1);
+}
+
+async function stageRuns(
+  store: DurableRunStore,
+  unit: string,
+  stage: string,
+  round: number,
+): Promise<DurableRunRecord[]> {
+  const runs = await store.list();
+  return runs
+    .filter((run) => run.metadata?.["unit"] === unit && run.metadata?.["stage"] === stage && roundOf(run) === round)
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 }
 
@@ -191,7 +219,7 @@ const say = (c: Context, s: StageState, text: string): void =>
   c.log(s.stage.role, `${s.unit.id}: ${text}`);
 
 async function attemptsUsed(c: Context, s: StageState): Promise<number> {
-  const runs = await stageRuns(c.store, s.unit.id, s.stage.name);
+  const runs = await stageRuns(c.store, s.unit.id, s.stage.name, s.round);
   return countedRuns(runs).length + s.withoutRun;
 }
 
@@ -217,13 +245,14 @@ function verdict(c: Context, s: StageState, check: Check): Outcome | undefined {
     return DONE;
   }
   if (check.state === "waiting") return { kind: "waiting", reason: check.reason };
+  if (check.state === "back") return { kind: "back", to: check.to, reason: check.reason };
   return undefined;
 }
 
 async function prepare(c: Context, s: StageState): Promise<Outcome> {
   if (s.needsRecover) {
     try {
-      await s.stage.recover?.(s.unit);
+      await s.stage.recover?.(s.unit, s.round);
       s.needsRecover = false;
     } catch (error) {
       return failWithoutRun(c, s, `recover failed: ${message(error)}`);
@@ -231,7 +260,7 @@ async function prepare(c: Context, s: StageState): Promise<Outcome> {
   }
   let check: Check;
   try {
-    check = await s.stage.check(s.unit);
+    check = await s.stage.check(s.unit, s.round);
   } catch (error) {
     return failWithoutRun(c, s, `check failed: ${message(error)}`);
   }
@@ -244,7 +273,7 @@ async function finish(c: Context, s: StageState, attempt: number, run: DurableRu
   }
   let check: Check;
   try {
-    check = await s.stage.check(s.unit);
+    check = await s.stage.check(s.unit, s.round);
   } catch (error) {
     return failRun(c, s, attempt, `check failed: ${message(error)}`);
   }
@@ -258,11 +287,11 @@ async function attempt(c: Context, s: StageState): Promise<Outcome> {
   const number = used + 1;
   let run: DurableRunRecord;
   try {
-    const input = await s.stage.input(s.unit);
+    const input = await s.stage.input(s.unit, s.round);
     run = await c.controller.submit(
-      s.stage.agent(s.unit),
+      s.stage.agent(s.unit, s.round),
       { input },
-      { metadata: { unit: s.unit.id, stage: s.stage.name, attempt: number } },
+      { metadata: { unit: s.unit.id, stage: s.stage.name, attempt: number, round: s.round } },
     );
   } catch (error) {
     return failWithoutRun(c, s, `could not hand out the stage: ${message(error)}`);
@@ -273,13 +302,14 @@ async function attempt(c: Context, s: StageState): Promise<Outcome> {
   return finish(c, s, number, await c.store.get(run.id));
 }
 
-async function runStage(c: Context, unit: Unit, stage: Stage): Promise<Outcome> {
-  const prior = await stageRuns(c.store, unit.id, stage.name);
+async function runStage(c: Context, unit: Unit, stage: Stage, round: number): Promise<Outcome> {
+  const prior = await stageRuns(c.store, unit.id, stage.name, round);
   const counted = countedRuns(prior);
   const last = counted[counted.length - 1];
   const s: StageState = {
     unit,
     stage,
+    round,
     withoutRun: 0,
     reason: last ? reasonOf(last) : undefined,
     needsRecover: prior.length > 0,
@@ -296,19 +326,45 @@ async function runStage(c: Context, unit: Unit, stage: Stage): Promise<Outcome> 
   }
 }
 
+function park(c: Context, unit: Unit, stage: Stage, reason: string): UnitResult {
+  c.log("Supervisor", `${unit.id}: parked at ${stage.name}: ${reason}`);
+  return { unit: unit.id, state: "parked", stage: stage.name, reason };
+}
+
+/** Where a unit sent back to `to` restarts, or why it cannot be. */
+function returnTarget(c: Context, index: number, to: string, reason: string): number | string {
+  const target = c.stages.findIndex((stage) => stage.name === to);
+  if (target < 0) return `sent back to "${to}", but there is no stage of that name: ${reason}`;
+  if (target >= index) {
+    return `sent back to "${to}", which is not earlier than ${c.stages[index]!.name}: ${reason}`;
+  }
+  return target;
+}
+
 async function runUnit(c: Context, unit: Unit): Promise<UnitResult | undefined> {
-  for (const [index, stage] of c.stages.entries()) {
-    const outcome = await runStage(c, unit, stage);
+  let round = await highestRound(c.store, unit.id);
+  let index = 0;
+  while (index < c.stages.length) {
+    const stage = c.stages[index]!;
+    const outcome = await runStage(c, unit, stage, round);
     if (outcome.kind === "stopped") return undefined;
+    if (outcome.kind === "back") {
+      const target = returnTarget(c, index, outcome.to, outcome.reason);
+      if (typeof target === "string") return park(c, unit, stage, target);
+      if (round >= c.maxRounds) return park(c, unit, stage, outcome.reason);
+      round += 1;
+      const rewriter = c.stages[target]!;
+      c.log("Supervisor", `${unit.id}: sent back from ${stage.role} to ${rewriter.role}, round ${round}: ${outcome.reason}`);
+      index = target;
+      continue;
+    }
     if (outcome.kind === "waiting") {
       c.log(stage.role, `${unit.id}: waiting at ${stage.name}: ${outcome.reason}`);
       return { unit: unit.id, state: "waiting", stage: stage.name, reason: outcome.reason };
     }
-    if (outcome.kind === "parked") {
-      c.log("Supervisor", `${unit.id}: parked at ${stage.name}: ${outcome.reason}`);
-      return { unit: unit.id, state: "parked", stage: stage.name, reason: outcome.reason };
-    }
-    const following = c.stages[index + 1];
+    if (outcome.kind === "parked") return park(c, unit, stage, outcome.reason);
+    index += 1;
+    const following = c.stages[index];
     if (!following) continue;
     if (c.signal?.aborted) return undefined;
     c.log(stage.role, `${unit.id}: handed to ${following.role}`);
@@ -333,6 +389,7 @@ export async function runNight(options: NightOptions): Promise<UnitResult[]> {
     log: options.log,
     workerId: options.workerId ?? "nightferry",
     maxAttempts: options.maxAttempts ?? 3,
+    maxRounds: options.maxRounds ?? DEFAULT_MAX_ROUNDS,
     staleAfterMs: options.recoverStaleAfterMs ?? DEFAULT_STALE_AFTER_MS,
     sleep: options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms))),
     now: options.now ?? Date.now,
