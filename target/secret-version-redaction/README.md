@@ -26,15 +26,21 @@ Upstream's version did everything in one transaction, so the index build and the
    inserts versions without naming it, so without the default its rows would be `NULL`, or refused. Postgres keeps a constant
    default in the catalog, so there is nothing to backfill, and the `updatedAt` trigger does not fire on old versions.
 2. The index on `parentVersionId` is built `CONCURRENTLY`.
-3. Each foreign key is added `NOT VALID` and then validated by a statement of its own, which lets writes through.
+3. Each foreign key is added `NOT VALID` and then validated by a statement of its own. Validating takes a
+   `SHARE UPDATE EXCLUSIVE` lock on `secret_versions_v2`, which does not conflict with the `ROW EXCLUSIVE` lock of a write; a
+   test holds that lock and writes. It does conflict with a vacuum or another schema change.
 
 A statement that takes a strong lock waits at most 100 ms for it, then lets the writes behind it pass and tries again, up to 50
-times. If a long transaction outlasts that, the migration fails; run it again and it continues with what is missing. An index
+times. Validating does the same with 2 s. `up` and `down` refuse to run inside a transaction, which would keep every lock to
+the end. If a long transaction outlasts that, the migration fails; run it again and it continues with what is missing. An index
 that was left invalid is built again. After a killed process Knex may still hold its own migration lock, which
 `knex migrate:unlock` frees.
 
-`down` undoes the same steps one at a time. It drops the new columns and what the next release stored in them, as upstream's
-does, so it is only for when that release no longer runs.
+`down` drops the foreign keys and the index, one at a time. Unlike upstream's it keeps the four columns and what is stored in
+them: the running release ignores them, and the next one may still write them. Running `up` again adopts them. Without the keys,
+deleting a user or a parent version leaves its id behind; validating the key then fails until that id is set to `NULL`.
+Dropping the columns is for a person to do, once the next release is gone for good. It has no file in `contract/`, because
+nothing is left to drop after a migration that succeeded.
 
 ## What is this project's own
 

@@ -11,8 +11,11 @@ export const config = { transaction: false };
 const STRONG_LOCK_TIMEOUT = "100ms";
 const ATTEMPTS = 50;
 const PAUSE_MS = 100;
-// Building an index and validating a key let writes through, even while they wait.
-const WEAK_LOCK_TIMEOUT = "60s";
+// Validating takes SHARE UPDATE EXCLUSIVE, which lets writes through but not a vacuum or another schema change. Longer than
+// Postgres's `deadlock_timeout` of 1 s, after which an autovacuum that is in the way is cancelled.
+const VALIDATE_LOCK_TIMEOUT = "2s";
+// Building or dropping an index CONCURRENTLY takes the same lock, then waits for every older transaction without blocking writes.
+const INDEX_LOCK_TIMEOUT = "60s";
 const RUNNING_BUILD_WAIT_MS = 600_000;
 
 const RETRYABLE = new Set(["55P03", "40P01"]);
@@ -36,6 +39,8 @@ const FOREIGN_KEYS = [
 
 /** Lends one connection of the pool, because `lock_timeout` belongs to a session. */
 async function withConnection(knex: Knex, use: (client: Client) => Promise<void>): Promise<void> {
+  // In a transaction every lock would be kept to the end, whatever `config` above asked for.
+  if (knex.isTransaction) throw new Error("this migration must run outside a transaction");
   const client: Client = await knex.client.acquireConnection();
   try {
     await use(client);
@@ -46,10 +51,10 @@ async function withConnection(knex: Knex, use: (client: Client) => Promise<void>
   }
 }
 
-const waitPatiently = (client: Client) => client.query(`SET lock_timeout = '${WEAK_LOCK_TIMEOUT}'`);
+const waitPatiently = (client: Client) => client.query(`SET lock_timeout = '${INDEX_LOCK_TIMEOUT}'`);
 
-async function alterVersions(client: Client, change: string): Promise<void> {
-  await client.query(`SET lock_timeout = '${STRONG_LOCK_TIMEOUT}'`);
+async function alterVersions(client: Client, change: string, lockTimeout = STRONG_LOCK_TIMEOUT): Promise<void> {
+  await client.query(`SET lock_timeout = '${lockTimeout}'`);
   for (let attempt = 1; ; attempt++) {
     try {
       await client.query(`ALTER TABLE ${VERSIONS} ${change}`);
@@ -92,12 +97,12 @@ export async function up(knex: Knex): Promise<void> {
           `ADD CONSTRAINT "${name}" FOREIGN KEY ("${column}") REFERENCES "${parent}" ("id") ON DELETE SET NULL NOT VALID`,
         );
       }
-      await waitPatiently(client);
-      await client.query(`ALTER TABLE ${VERSIONS} VALIDATE CONSTRAINT "${name}"`);
+      await alterVersions(client, `VALIDATE CONSTRAINT "${name}"`, VALIDATE_LOCK_TIMEOUT);
     }
   });
 }
 
+/** Keeps the columns: the next release may still write them, the running one ignores them, and `up` adopts them again. */
 export async function down(knex: Knex): Promise<void> {
   await withConnection(knex, async (client) => {
     for (const { name } of FOREIGN_KEYS) {
@@ -106,11 +111,5 @@ export async function down(knex: Knex): Promise<void> {
 
     await waitPatiently(client);
     await client.query(`DROP INDEX CONCURRENTLY IF EXISTS "${PARENT_INDEX}"`);
-
-    for (const { name } of COLUMNS.toReversed()) {
-      if (await knex.schema.hasColumn(TableName.SecretVersionV2, name)) {
-        await alterVersions(client, `DROP COLUMN "${name}"`);
-      }
-    }
   });
 }
