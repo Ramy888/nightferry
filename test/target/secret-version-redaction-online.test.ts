@@ -1,10 +1,11 @@
 import { fileURLToPath } from "node:url";
-import { knex } from "knex";
+import { knex, type Knex } from "knex";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { compareSchemas, readSchema, type Schema } from "../../src/judge/schema.ts";
 import { relfilenodes } from "../../src/rehearsal/locks.ts";
 import { migrateTo } from "../../target/migrate.ts";
-import { down, up } from "../../target/secret-version-redaction/migrations/20260205204147_redact-secret-version-values.ts";
+import * as baseMigration from "../../target/secret-version-redaction/migrations/20260205000000_base.ts";
+import * as onlineMigration from "../../target/secret-version-redaction/migrations/20260205204147_redact-secret-version-values.ts";
 import { secretVersionRedaction } from "../../target/secret-version-redaction/target.ts";
 import { sleep, waitUntilBlocked } from "../rehearsal/support.ts";
 import { dropTargetDatabase, freshDatabase, PREFIX, rollBackTo, withClient } from "./support.ts";
@@ -18,9 +19,32 @@ const PARENT_KEY = "secret_versions_v2_parentversionid_foreign";
 const UNVALIDATE = `UPDATE pg_constraint SET convalidated = false WHERE conname = '${PARENT_KEY}'`;
 const NOTHING = { missing: [], loosened: [], destroyed: [] };
 
+// Knex loads a directory with Node's own `import`, which the coverage report does not see. It gets the modules from here instead.
+const modules = new Map<string, Knex.Migration>([
+  [`${before}.ts`, baseMigration],
+  [`${migration}.ts`, onlineMigration],
+]);
+const migrationSource: Knex.MigrationSource<string> = {
+  getMigrations: async () => [...modules.keys()],
+  getMigrationName: (name) => name,
+  getMigration: async (name) => modules.get(name)!,
+};
+
 let url: string;
 let base: Schema;
 let original: Schema;
+
+async function withKnex<T>(use: (db: Knex) => Promise<T>): Promise<T> {
+  const db = knex({ client: "pg", connection: url });
+  try {
+    return await use(db);
+  } finally {
+    await db.destroy();
+  }
+}
+
+const migrateOnline = () => withKnex((db) => db.migrate.latest({ migrationSource }));
+const rollBackOnline = () => withKnex((db) => db.migrate.down({ migrationSource }));
 
 const schemaOf = (database: string) => withClient(database, readSchema);
 const stateOfRows = () =>
@@ -82,7 +106,7 @@ describe("the online rewrite of secret-version-redaction", () => {
     await withClient(url, async (holder) => {
       await holder.query("BEGIN");
       await holder.query("INSERT INTO users DEFAULT VALUES");
-      const failure = expect(migrateTo(url, migrations, "latest")).rejects.toMatchObject({ code: "55P03" });
+      const failure = expect(migrateOnline()).rejects.toMatchObject({ code: "55P03" });
       expect(await writeDuring(failure)).toBeGreaterThan(0);
       await failure;
       await holder.query("ROLLBACK");
@@ -90,7 +114,7 @@ describe("the online rewrite of secret-version-redaction", () => {
     const stopped = compareSchemas({ before: base, original, rewritten: await schemaOf(url) });
     expect(stopped.missing).toEqual([expect.stringContaining('FOREIGN KEY ("redactedByUserId")')]);
 
-    await migrateTo(url, migrations, "latest");
+    await migrateOnline();
     await expectDelivered();
   });
 
@@ -104,7 +128,7 @@ describe("the online rewrite of secret-version-redaction", () => {
     });
     expect(compareSchemas({ before: base, original, rewritten: await schemaOf(url) }).missing).toHaveLength(2);
 
-    await migrateTo(url, migrations, "latest");
+    await migrateOnline();
     await expectDelivered();
   });
 
@@ -128,7 +152,7 @@ describe("the online rewrite of secret-version-redaction", () => {
       await holder.query(UNVALIDATE);
       await holder.query("BEGIN");
       await holder.query(`LOCK TABLE ${VERSIONS} IN SHARE UPDATE EXCLUSIVE MODE`);
-      const migrated = migrateTo(url, migrations, "latest");
+      const migrated = migrateOnline();
       const release = async () => {
         await waitUntilBlocked(url, 1500);
         // Past the 2 s lock timeout of the first attempt.
@@ -142,16 +166,33 @@ describe("the online rewrite of secret-version-redaction", () => {
     await expectDelivered();
   });
 
+  it("reports a connection lost during a validation, and finishes when it is run again", async () => {
+    await forgetMigration();
+    await withClient(url, async (holder) => {
+      await holder.query(UNVALIDATE);
+      await holder.query("BEGIN");
+      await holder.query(`LOCK TABLE ${VERSIONS} IN SHARE UPDATE EXCLUSIVE MODE`);
+      const failure = expect(migrateOnline()).rejects.toMatchObject({ code: "57P01" });
+      const cut = async () => {
+        await waitUntilBlocked(url, 50);
+        await holder.query(
+          `SELECT pg_terminate_backend(pid) FROM pg_locks WHERE NOT granted AND relation = '${VERSIONS}'::regclass
+             AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`,
+        );
+      };
+      await Promise.all([failure, cut()]);
+      await holder.query("ROLLBACK");
+    });
+
+    await migrateOnline();
+    await expectDelivered();
+  });
+
   it.each([
-    ["up", up],
-    ["down", down],
+    ["up", onlineMigration.up],
+    ["down", onlineMigration.down],
   ])("refuses to run %s inside a transaction", async (_, run) => {
-    const db = knex({ client: "pg", connection: url });
-    try {
-      await expect(db.transaction((trx) => run(trx))).rejects.toThrow("outside a transaction");
-    } finally {
-      await db.destroy();
-    }
+    await withKnex((db) => expect(db.transaction((trx) => run(trx))).rejects.toThrow("outside a transaction"));
     await expectDelivered();
   });
 
@@ -160,14 +201,14 @@ describe("the online rewrite of secret-version-redaction", () => {
     const migrated = await schemaOf(url);
     const rowsBefore = await stateOfRows();
 
-    await rollBackTo(url, migrations, before);
+    await rollBackOnline();
     expect(await schemaOf(url)).toEqual({
       ...base,
       [VERSIONS]: { ...base[VERSIONS], columns: migrated[VERSIONS]!.columns },
     });
     expect((await stateOfRows()).rows).toEqual(rowsBefore.rows);
 
-    await migrateTo(url, migrations, "latest");
+    await migrateOnline();
     await expectDelivered();
     expect(await stateOfRows()).toEqual(rowsBefore);
   });
