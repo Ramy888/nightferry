@@ -77,7 +77,7 @@ export async function up(knex: Knex): Promise<void> {
   );
   await fillProjectIds(knex);
   await validateConstraint(knex, TableName.Certificate, PROJECT_KEY);
-  // Not `.nullable().alter()`: that sets the type again, which Postgres refuses for a column named in a trigger.
+  // setNullable changes only the nullability; `.nullable().alter()` would add an ALTER COLUMN TYPE that is not needed.
   await withShortWaits(knex, (trx) =>
     trx.schema.alterTable(TableName.Certificate, (t) => {
       t.setNullable("caId");
