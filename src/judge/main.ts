@@ -34,6 +34,7 @@ const JUDGED_PATHS = ["target", "src", "test"];
 const originalShape = z.object({
   target: z.string(),
   runs: z.array(z.object({ outcome: z.object({ status: z.enum(["completed", "failed"]) }), schema: schemaShape })),
+  quietSchema: schemaShape.optional(),
 });
 
 function wholeNumber(text: string | undefined, name: string): number | undefined {

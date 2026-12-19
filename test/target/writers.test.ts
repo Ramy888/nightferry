@@ -54,7 +54,7 @@ describe("outbox writers", () => {
     expect(outboxWriters.map((w) => w.name)).toEqual(["insert", "claim", "settle"]);
   });
 
-  it("all succeed before the third migration", async () => {
+  it("all succeed after the second migration", async () => {
     const counts = await runOnce();
 
     expect(counts.claim).toBe(10);
@@ -62,8 +62,8 @@ describe("outbox writers", () => {
     expect(counts.rows).toBe(12);
   });
 
-  it("all succeed after the third migration", async () => {
-    await migrateTo(url, MIGRATIONS.third);
+  it("all succeed after the last migration", async () => {
+    await migrateTo(url, "latest");
 
     const counts = await runOnce();
 

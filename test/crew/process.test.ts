@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { RunTimeout, killGroup, run, withRetry } from "../../src/crew/process.ts";
 import type { Attempt } from "../../src/crew/process.ts";
 import { cleanUp, isAlive, tempDir, tick } from "./support.ts";
+import { timeOutOnce } from "./time-out.ts";
 
 afterEach(cleanUp);
 
@@ -64,7 +65,9 @@ describe("run", () => {
       "require('node:fs').writeFileSync(process.argv[1], String(grandchild.pid));",
       "setInterval(() => {}, 1000);",
     ].join("\n");
-    await expect(node(script, { timeoutMs: 1500, cwd: dir }, pidFile)).rejects.toBeInstanceOf(RunTimeout);
+    await expect(
+      timeOutOnce(pidFile, 1500, () => node(script, { timeoutMs: 1500, cwd: dir }, pidFile)),
+    ).rejects.toBeInstanceOf(RunTimeout);
     const grandchild = Number(readFileSync(pidFile, "utf8"));
     while (isAlive(grandchild)) await tick();
     expect(isAlive(grandchild)).toBe(false);

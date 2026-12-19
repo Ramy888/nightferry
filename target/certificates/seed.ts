@@ -7,7 +7,7 @@ const DAY = "INTERVAL '1 day'";
 /**
  * Fills the slice in a few set-based statements: `rows` certificates across 50 projects and 20 authorities, 1 in 10
  * expired and 1 in 50 revoked, and `max(100, rows / 100)` API enrollment configs, half with autoRenew and a value in
- * autoRenewDays, each with its profile. Every id is the md5 of its number, see `idOf`.
+ * autoRenewDays, each with its profile. Every id comes from its kind and number, see `idOf`.
  */
 export async function seed(url: string, rows: number): Promise<void> {
   if (!Number.isInteger(rows) || rows < 0) {

@@ -3,6 +3,7 @@ import type { ChildProcess } from "node:child_process";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { FIXTURE_GIT_ENV } from "../git-env.ts";
 
 const dirs: string[] = [];
 const children: ChildProcess[] = [];
@@ -271,6 +272,8 @@ export interface FakeGh {
   state(): GhState;
   update(patch: Partial<GhState>): void;
   merges(): string[][];
+  /** Written when a "hang" step has had its effect and hangs. */
+  hung: string;
 }
 
 const GH_SOURCE = `
@@ -343,8 +346,10 @@ if (step && (step.fail !== undefined || step.hang)) {
   if (step.effect && verb === "merge" && target()) target().state = "MERGED";
   if (step.head && target()) target().headRefOid = step.head;
   save();
-  if (step.hang) setInterval(() => {}, 1000);
-  else fail(step.fail);
+  if (step.hang) {
+    fs.writeFileSync(statePath + ".hung", "1");
+    setInterval(() => {}, 1000);
+  } else fail(step.fail);
 } else {
   main();
 }
@@ -360,6 +365,7 @@ export function makeFakeGh(dir: string, initial: Partial<GhState> = {}): FakeGh 
     state: read,
     update: (patch) => writeFileSync(path, JSON.stringify({ ...read(), ...patch })),
     merges: () => read().calls.filter((call) => call[1] === "merge"),
+    hung: `${path}.hung`,
   };
 }
 
@@ -423,8 +429,7 @@ export function makeFixture(): Fixture {
   const env: NodeJS.ProcessEnv = {
     HOME: dir,
     XDG_CONFIG_HOME: dir,
-    GIT_CONFIG_GLOBAL: "/dev/null",
-    GIT_CONFIG_NOSYSTEM: "1",
+    ...FIXTURE_GIT_ENV,
     GIT_AUTHOR_NAME: identity.name,
     GIT_AUTHOR_EMAIL: identity.email,
     GIT_COMMITTER_NAME: identity.name,

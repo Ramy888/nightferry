@@ -16,6 +16,7 @@ import {
 } from "../../src/crew/repo.ts";
 import { cleanUp, makeFakeGh, makeFixture, makeGitWrapper, tempDir } from "./support.ts";
 import type { Fixture, PushStep } from "./support.ts";
+import { timeOutOnce } from "./time-out.ts";
 
 let fx: Fixture;
 
@@ -348,6 +349,10 @@ describe("pull requests", () => {
     };
     return { gh, base, waits };
   }
+  const openTimingOut = ({ gh, base }: ReturnType<typeof rig>) =>
+    timeOutOnce(gh.hung, 500, () => openPullRequest({ ...base, unit: "demo", title: "t", body: "b", timeoutMs: 500 }));
+  const mergeTimingOut = ({ gh, base }: ReturnType<typeof rig>) =>
+    timeOutOnce(gh.hung, 500, () => mergePullRequest({ ...base, number: 7, sha: SHA, timeoutMs: 500 }));
   const calls = (gh: ReturnType<typeof makeFakeGh>, verb: string) => gh.state().calls.filter((call) => call[1] === verb);
 
   describe("openPullRequest", () => {
@@ -399,10 +404,10 @@ describe("pull requests", () => {
     });
 
     it("retries a read that times out", async () => {
-      const { gh, base, waits } = rig({ prs: [pr(5)], plan: { list: [{ hang: true }] } });
-      expect(await openPullRequest({ ...base, unit: "demo", title: "t", body: "b", timeoutMs: 500 })).toEqual({ number: 5, sha: SHA });
-      expect(calls(gh, "list")).toHaveLength(2);
-      expect(waits).toEqual([10]);
+      const slow = rig({ prs: [pr(5)], plan: { list: [{ hang: true }] } });
+      expect(await openTimingOut(slow)).toEqual({ number: 5, sha: SHA });
+      expect(calls(slow.gh, "list")).toHaveLength(2);
+      expect(slow.waits).toEqual([10]);
     });
 
     it("gives up on a read when the network keeps failing", async () => {
@@ -439,10 +444,10 @@ describe("pull requests", () => {
 
     it("decides by the read after a create that timed out", async () => {
       const went = rig({ plan: { create: [{ hang: true, effect: true }] } });
-      expect(await openPullRequest({ ...went.base, unit: "demo", title: "t", body: "b", timeoutMs: 500 })).toEqual({ number: 1, sha: SHA });
+      expect(await openTimingOut(went)).toEqual({ number: 1, sha: SHA });
       expect(calls(went.gh, "create")).toHaveLength(1);
       const lost = rig({ plan: { create: [{ hang: true }] } });
-      expect(await openPullRequest({ ...lost.base, unit: "demo", title: "t", body: "b", timeoutMs: 500 })).toEqual({ number: 1, sha: SHA });
+      expect(await openTimingOut(lost)).toEqual({ number: 1, sha: SHA });
       expect(calls(lost.gh, "create")).toHaveLength(2);
       expect(lost.gh.state().prs).toHaveLength(1);
     });
@@ -552,16 +557,16 @@ describe("pull requests", () => {
       await mergePullRequest({ ...failed.base, number: 7, sha: SHA });
       expect(failed.gh.merges()).toHaveLength(1);
       const hung = rig({ prs: [pr(7)], plan: { merge: [{ hang: true, effect: true }] } });
-      await mergePullRequest({ ...hung.base, number: 7, sha: SHA, timeoutMs: 500 });
+      await mergeTimingOut(hung);
       expect(hung.gh.merges()).toHaveLength(1);
       expect(hung.gh.state().prs[0]?.state).toBe("MERGED");
     });
 
     it("merges again after a merge that timed out without merging", async () => {
-      const { gh, base } = rig({ prs: [pr(7)], plan: { merge: [{ hang: true }] } });
-      await mergePullRequest({ ...base, number: 7, sha: SHA, timeoutMs: 500 });
-      expect(gh.merges()).toHaveLength(2);
-      expect(gh.state().prs[0]?.state).toBe("MERGED");
+      const lost = rig({ prs: [pr(7)], plan: { merge: [{ hang: true }] } });
+      await mergeTimingOut(lost);
+      expect(lost.gh.merges()).toHaveLength(2);
+      expect(lost.gh.state().prs[0]?.state).toBe("MERGED");
     });
 
     it("does not merge again after a refusal, or when the head moved meanwhile", async () => {

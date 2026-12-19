@@ -20,13 +20,13 @@ afterAll(async () => {
 });
 
 describe("rehearse the event outbox", () => {
-  it("rehearses the third migration on 2,000 seeded rows and counts every writer", async () => {
+  it("rehearses the migrations after the second on 2,000 seeded rows and counts every writer", async () => {
     const result = await rehearse({
       adminUrl: adminUrl(),
       template: TEMPLATE,
       copyName: COPY,
       writers: outboxWriters,
-      migrate: (url) => migrateTo(url, MIGRATIONS.third),
+      migrate: (url) => migrateTo(url, "latest"),
       baselineMs: 300,
     });
 
