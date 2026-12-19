@@ -60,5 +60,8 @@ The app code in `src/` now reads and writes `renewBeforeDays`, also in the `apiC
 the new columns of `certificates`. The limit of 1 to 365 days is unchanged.
 
 `contract/20251021112357_drop-auto-renew-days.ts` drops `autoRenewDays` and the trigger. Nothing runs it: a person signs
-it and runs it once no running release uses the old column. It cannot be rolled back. Rolling back the migration itself
-keeps `autoRenewDays` but removes the columns the next release writes, so it is only for when that release no longer runs.
+it and runs it once no running release uses the old column. It cannot be rolled back.
+
+Rolling back the migration itself drops no column, key or index: it only removes the trigger, after which the two columns
+no longer follow each other, so it is only for when the next release no longer runs. Running the migration again puts the
+trigger back and copies `autoRenewDays` to every row that differs.

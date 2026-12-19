@@ -26,7 +26,6 @@ beforeAll(async () => {
   url = await freshDatabase(DATABASE);
   await migrateTo(url, CERT_MIGRATIONS.base);
   await seed(url, 200);
-  await migrateTo(url, "latest");
   db = knex({ client: "pg", connection: url });
 });
 
@@ -34,6 +33,10 @@ afterAll(async () => {
   await db.destroy();
   await dropTargetDatabase(DATABASE);
 });
+
+// The certificate DAL is tested on the base, which the app still meets before the migration. What reads or writes
+// "renewBeforeDays" needs the migration first.
+const migrated = () => migrateTo(url, "latest");
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -176,7 +179,28 @@ describe("certificate DAL", () => {
   });
 });
 
+describe("certificate DAL after the migration", () => {
+  beforeAll(migrated);
+
+  it("creates, finds and updates a certificate with its renewal columns", async () => {
+    const dal = certificates();
+    const first = await dal.create(newCertificate("renew-1", { keyAlgorithm: "RSA_2048", renewBeforeDays: 7 }));
+    const second = await dal.create(newCertificate("renew-2", { renewedFromCertificateId: first.id }));
+
+    await dal.update({ id: first.id }, { renewedByCertificateId: second.id });
+
+    expect(await dal.findById(first.id)).toMatchObject({
+      keyAlgorithm: "RSA_2048",
+      renewBeforeDays: 7,
+      renewedByCertificateId: second.id,
+    });
+    expect(second).toMatchObject({ renewedFromCertificateId: first.id, renewBeforeDays: null });
+  });
+});
+
 describe("API enrollment config DAL", () => {
+  beforeAll(migrated);
+
   it("creates, reads, updates and deletes a config", async () => {
     const dal = configs();
     const created = await dal.create({ autoRenew: true, renewBeforeDays: 21 });
@@ -214,6 +238,8 @@ describe("API enrollment config DAL", () => {
 });
 
 describe("certificate profile DAL", () => {
+  beforeAll(migrated);
+
   it("finds a profile by id", async () => {
     const found = await profiles().findById(idOf("profile", 2));
 
@@ -268,6 +294,8 @@ describe("certificate profile DAL", () => {
 });
 
 describe("certificate profile functions", () => {
+  beforeAll(migrated);
+
   it("creates the API config a profile will point at", async () => {
     const id = await createApiConfig(configs(), { autoRenew: true, renewBeforeDays: 10 });
 

@@ -56,6 +56,16 @@ async function expectComplete(): Promise<void> {
   expect(await query("SELECT 1 FROM pg_views WHERE schemaname = 'public'")).toEqual([]);
 }
 
+// A rollback keeps the new columns, so a first run has to be set up by dropping them, which takes their keys and indexes.
+async function backToBase(): Promise<void> {
+  await down(db);
+  const added = Object.keys((await schema()).certificates!.columns).filter((name) => !(name in base.certificates!.columns));
+  if (added.length > 0) {
+    await query(`ALTER TABLE certificates ${added.map((name) => `DROP COLUMN "${name}"`).join(", ")}`);
+  }
+  await query(`ALTER TABLE ${CONFIGS} DROP COLUMN IF EXISTS "renewBeforeDays"`);
+}
+
 beforeAll(async () => {
   url = await freshDatabase(DATABASE);
   await migrateTo(url, CERT_MIGRATIONS.base);
@@ -127,7 +137,7 @@ describe("an interrupted run", () => {
   it.each(["CREATE FUNCTION", "CREATE TRIGGER", "CREATE VIEW", "DROP VIEW", "CREATE INDEX"])(
     "that stopped at %s is completed by the next",
     async (tag) => {
-      await down(db);
+      await backToBase();
       const before = await settings();
       await failOn(tag);
       try {
@@ -155,19 +165,44 @@ describe("an interrupted run", () => {
 });
 
 describe("rolling back", () => {
-  it("restores the base and keeps what the next release saved", async () => {
+  it("removes only the trigger and keeps what the next release saved", async () => {
     await up(db);
     const id = idOf("config", 2);
     await query(`UPDATE ${CONFIGS} SET "renewBeforeDays" = 11 WHERE id = $1`, [id]);
+    const before = await schema();
 
     await down(db);
+
+    const now = await schema();
+    expect(now.certificates).toEqual(before.certificates);
+    expect(now[CONFIGS]).toEqual({ ...before[CONFIGS], triggers: base[CONFIGS]!.triggers });
+    expect(await query(`SELECT "autoRenewDays", "renewBeforeDays" FROM ${CONFIGS} WHERE id = $1`, [id])).toEqual([both(11)]);
+    expect(await query("SELECT 1 FROM pg_proc WHERE proname = 'trg_sync_config_auto_renew_days'")).toEqual([]);
+  });
+
+  it("leaves nothing but the added columns, with their keys and indexes, on top of the base", async () => {
+    await up(db);
+
+    await backToBase();
 
     const now = await schema();
     for (const table of ["certificates", CONFIGS]) {
       expect(now[table]).toEqual(base[table]);
     }
-    expect((await settings()).find((row) => row.id === id)?.days).toBe(11);
-    expect(await query("SELECT 1 FROM pg_proc WHERE proname = 'trg_sync_config_auto_renew_days'")).toEqual([]);
+  });
+
+  it("lets a later run take over what the running release saved in between", async () => {
+    await up(db);
+    await down(db);
+    await query(`UPDATE ${CONFIGS} SET "autoRenewDays" = 77 WHERE id = $1`, [idOf("config", 2)]);
+    await query(`UPDATE ${CONFIGS} SET "autoRenewDays" = NULL WHERE id = $1`, [idOf("config", 4)]);
+    expect(await differing()).toHaveLength(2);
+    const before = await settings();
+
+    await up(db);
+
+    expect(await settings()).toEqual(before);
+    await expectComplete();
   });
 
   it("can be done before any backfill ran", async () => {

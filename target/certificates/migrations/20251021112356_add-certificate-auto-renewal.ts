@@ -42,7 +42,7 @@ const SYNC_FUNCTION = `
       NEW."renewBeforeDays" := COALESCE(NEW."renewBeforeDays", NEW."autoRenewDays");
       NEW."autoRenewDays" := NEW."renewBeforeDays";
     ELSIF NEW."renewBeforeDays" IS DISTINCT FROM OLD."renewBeforeDays" THEN
-      IF OLD."renewBeforeDays" IS NULL AND NEW."renewBeforeDays" = OLD."autoRenewDays" THEN
+      IF NEW."renewBeforeDays" IS NOT DISTINCT FROM OLD."autoRenewDays" THEN
         NEW."updatedAt" := OLD."updatedAt";
       END IF;
       NEW."autoRenewDays" := NEW."renewBeforeDays";
@@ -53,7 +53,8 @@ const SYNC_FUNCTION = `
   END $$`;
 
 // `runBackfill` walks a bigint key and this table has a uuid, so it goes through a view that adds a hash of the id. Two
-// ids with the same hash are safe: a batch takes every row up to its last key.
+// ids with the same hash are safe: a batch takes every row up to its last key. The trigger keeps written rows equal, so
+// a row that differs was never filled, or was changed by the running release after a rollback removed the trigger.
 async function fillRenewBeforeDays(knex: Knex, url: string): Promise<void> {
   await knex.raw(`
     CREATE OR REPLACE VIEW "${BACKFILL_VIEW}" AS
@@ -65,7 +66,7 @@ async function fillRenewBeforeDays(knex: Knex, url: string): Promise<void> {
       table: BACKFILL_VIEW,
       key: "batchKey",
       set: `"renewBeforeDays" = "autoRenewDays"`,
-      where: `"renewBeforeDays" IS NULL AND "autoRenewDays" IS NOT NULL`,
+      where: `"renewBeforeDays" IS DISTINCT FROM "autoRenewDays"`,
       batchSize: 1000
     }
   });
@@ -125,16 +126,12 @@ export async function up(knex: Knex): Promise<void> {
   await buildIndexes(url);
 }
 
-// For when the next release is withdrawn and no longer runs: it removes the columns that release writes.
+// For when the next release is withdrawn and no longer runs. It only stops keeping the columns in step: the new columns,
+// keys and indexes stay, because dropping them would destroy what that release saved. `up` can be run again after it.
 export async function down(knex: Knex): Promise<void> {
   if (!(await knex.schema.hasColumn(CONFIGS, "autoRenewDays"))) {
     throw new Error(`${CONFIGS} has no autoRenewDays any more, so renewBeforeDays holds the only copy of the setting`);
   }
-
-  for (const column of INDEXED) await knex.raw(`DROP INDEX CONCURRENTLY IF EXISTS "${indexName(column)}"`);
-  const constraints = SELF_REFERENCES.map((column) => `DROP CONSTRAINT IF EXISTS "${foreignKeyName(column)}"`);
-  const columns = Object.keys(CERTIFICATE_COLUMNS).map((name) => `DROP COLUMN IF EXISTS "${name}"`);
-  await withShortLock(knex, [`ALTER TABLE "${CERTIFICATES}" ${[...constraints, ...columns].join(", ")}`]);
 
   // Otherwise the next `up` would take the rows for filled already.
   if (await knex.schema.hasTable("nightferry_backfill")) {
@@ -143,7 +140,6 @@ export async function down(knex: Knex): Promise<void> {
   await withShortLock(knex, [
     `DROP VIEW IF EXISTS "${BACKFILL_VIEW}"`,
     `DROP TRIGGER IF EXISTS ${SYNC} ON "${CONFIGS}"`,
-    `DROP FUNCTION IF EXISTS ${SYNC}()`,
-    `ALTER TABLE "${CONFIGS}" DROP COLUMN IF EXISTS "renewBeforeDays"`
+    `DROP FUNCTION IF EXISTS ${SYNC}()`
   ]);
 }

@@ -177,5 +177,6 @@ describe("certificate writers", () => {
 
     const expected = nextCertificateWriters.filter(({ name }) => name.endsWith("-api-config"));
     expect(sent).toEqual(expected.map(({ sql }) => sql));
+    expect(sent.filter((sql) => sql.includes("autoRenewDays"))).toEqual([]);
   });
 });
