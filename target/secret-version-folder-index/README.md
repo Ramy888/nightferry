@@ -12,9 +12,21 @@ project. They come from Infisical outside any `ee/` folder, at two commits:
 
 ## What was adapted
 
-- `migrations/20241213122320_add-index-for-secret-version-v2-folder.ts` is upstream's word for word, apart from its imports.
+- `migrations/20241213122320_add-index-for-secret-version-v2-folder.ts` is rewritten to run under load; see below.
 - The writers hold the SQL Knex produces for upstream's DAL calls, not the services that make them. Where a service leaves a
   column of an insert undefined, Knex writes `DEFAULT`; the writers leave the column out, which stores the same.
+
+## What changed in the migration
+
+Upstream's migration builds the index with a plain `CREATE INDEX`, which blocks every write to `secret_versions_v2` until it
+is done. The rewrite leaves the same index, under the same name (`secret_versions_v2_folderid_index`), but:
+
+- It builds the index with `CREATE INDEX CONCURRENTLY`, and `down` drops it with `DROP INDEX CONCURRENTLY`. Neither can run
+  in a transaction, so the migration exports `config = { transaction: false }`.
+- It is safe to run again after an interruption. `ensureIndex` waits for a build that still runs, keeps a finished index, and
+  drops and rebuilds an invalid one.
+- It sets no `lock_timeout`. The build lets writes go on while it waits for older transactions to end, and a timeout would
+  only make it fail. One long transaction can therefore delay the migration, but not the app.
 
 ## What is this project's own
 
@@ -28,5 +40,5 @@ The job that deletes excess versions (`pruneExcessVersions`): the judge counts r
 
 ## What to know when judging
 
-A plain `CREATE INDEX` lets reads go on and blocks every write to the table until the index is built. No write fails and no
+This is about upstream's original. A plain `CREATE INDEX` lets reads go on and blocks every write to the table until the index is built. No write fails and no
 data changes, so on a small copy the migration looks harmless: what is wrong with it only shows in how long a write waits.
