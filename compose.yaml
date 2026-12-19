@@ -1,0 +1,16 @@
+# A throwaway Postgres for `npm run plug-test` and the tests: no password, reachable only from this machine, gone when stopped.
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_HOST_AUTH_METHOD: trust
+    ports:
+      - "127.0.0.1:55433:5432"
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      # Over TCP: while it sets itself up, the server answers on its socket only.
+      test: ["CMD", "pg_isready", "-U", "postgres", "-h", "127.0.0.1"]
+      interval: 1s
+      timeout: 5s
+      retries: 60
