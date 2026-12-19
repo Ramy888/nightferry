@@ -30,7 +30,9 @@ describe("rehearse the event outbox", () => {
       baselineMs: 300,
     });
 
-    expect(["completed", "failed"]).toContain(result.outcome.status);
+    expect(result.outcome).toEqual({ status: "completed" });
+    expect(result.writerErrors).toEqual({});
+    expect(result.rewrittenTables).toEqual([]);
     expect(Object.keys(result.writers).sort(byCode)).toEqual(outboxWriters.map((w) => w.name).sort(byCode));
     for (const stats of Object.values(result.writers)) {
       expect(stats.attempts).toBeGreaterThan(0);

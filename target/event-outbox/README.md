@@ -12,7 +12,8 @@ Infisical outside any `ee/` folder, at two commits:
 
 ## What was adapted
 
-Behaviour, names, SQL and comments are upstream's. Only what it takes to run here changed:
+Behaviour, names, SQL and comments are upstream's, except in the third migration, which was rewritten (see below).
+Otherwise only what it takes to run here changed:
 
 - Imports point at local files with their `.ts` extension, and type-only imports use `import type`.
 - Enums became `as const` objects with a type of the same name, and parameter properties became fields.
@@ -26,6 +27,33 @@ Behaviour, names, SQL and comments are upstream's. Only what it takes to run her
   The one change it needs is `z.record` taking a key schema, so `src/emitted-event.ts` passes `z.string()`.
 - `../triggers.ts` is new, and shared with the other targets: the `BEFORE UPDATE` trigger helper that sets
   `"updatedAt"` to now.
+
+## The third migration, rewritten
+
+Upstream's version filled `eventId` in one statement, scanned the table under an `ACCESS EXCLUSIVE` lock to make it
+required, and dropped `idempotencyKey`. The rewrite runs while the app writes, and each step commits on its own:
+
+1. It gives `eventId` its default and adds triggers that keep `eventId` and `idempotencyKey` in step.
+2. It fills the existing rows in batches of 500 with `runBackfill`. The progress is kept in `nightferry_backfill`, so an
+   interrupted run goes on where it stopped.
+3. It adds a `NOT VALID` check, validates it, makes `eventId` `NOT NULL` without a scan, and removes the check.
+
+`online-ddl.ts` runs these schema changes with a short `lock_timeout` and tries again when a lock is not free.
+
+The two columns are equal where they can be. They differ, or `idempotencyKey` stays empty, in two cases:
+
+- A key that is not a lowercase UUID cannot be copied to `eventId`. The row keeps its key and gets a random `eventId`.
+- A value that another row of the same consumer already has is not copied, because the unique index would refuse it.
+
+No index is built: the second migration already made the unique index on `consumer` and `eventId`. Rolling back removes
+the triggers, the default and `NOT NULL`, and keeps both columns, their values and both indexes.
+
+`contract/20261219000000_event-outbox-drop-idempotency-key.ts` drops `idempotencyKey`, its index and the triggers.
+Nothing runs it. A person signs and runs it once no running release uses `idempotencyKey`.
+
+The store in `src/` already reads and writes only `eventId`, so it did not change.
+
+## What is left out
 
 Services, metrics, consumers and event definitions are left out. `migrate.ts`, `seed.ts` and `writers.ts` are
 this project's glue, not upstream's: they run the migrations with Knex (through `../migrate.ts`), fill the table,
