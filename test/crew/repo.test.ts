@@ -10,6 +10,8 @@ import {
   openPullRequest,
   openWorktree,
   pushBranch,
+  resolveBase,
+  restoreCommit,
 } from "../../src/crew/repo.ts";
 import { cleanUp, makeFakeGh, makeFixture, makeGitWrapper, tempDir } from "./support.ts";
 import type { Fixture, PushStep } from "./support.ts";
@@ -30,6 +32,38 @@ async function commitFile(worktree: string, unit: string, round: number, file = 
   if (!sha) throw new Error("nothing was committed");
   return sha;
 }
+
+describe("resolveBase", () => {
+  it("fetches a branch of the remote first, through a network failure", async () => {
+    const other = join(fx.dir, "other");
+    fx.git(fx.dir, "clone", "-q", fx.remote, other);
+    fx.git(other, "commit", "-q", "--allow-empty", "-m", "Newer");
+    fx.git(other, "push", "-q", "origin", "main");
+    const wrapper = makeGitWrapper(fx.dir, ["network"]);
+    const env = { ...fx.env, ...wrapper.env };
+    const base = await resolveBase({ repo: fx.repo, base: "origin/main", git: wrapper.command, env, sleep: async () => {} });
+    expect(base).toBe(fx.git(other, "rev-parse", "HEAD").trim());
+    expect(wrapper.pushes()).toBe(2);
+  });
+
+  it("fails for a branch or a commit that does not exist", async () => {
+    await expect(resolveBase({ repo: fx.repo, base: "origin/ghost", env: fx.env })).rejects.toThrow(/git fetch failed/);
+    await expect(resolveBase({ repo: fx.repo, base: "ghost", env: fx.env })).rejects.toThrow(/rev-parse/);
+  });
+});
+
+describe("restoreCommit", () => {
+  it("removes whatever the commit does not hold, and refuses a worktree at another commit", async () => {
+    const worktree = await open();
+    const sha = await commitFile(worktree, "demo", 1);
+    writeFileSync(join(worktree, "README.md"), "changed\n");
+    writeFileSync(join(worktree, "extra.txt"), "x\n");
+    await restoreCommit({ worktree, sha, env: fx.env });
+    expect(fx.git(worktree, "status", "--porcelain")).toBe("");
+    expect(readFileSync(join(worktree, "README.md"), "utf8")).toBe("# demo\n");
+    await expect(restoreCommit({ worktree, sha: "a".repeat(40), env: fx.env })).rejects.toThrow(/not at a+/);
+  });
+});
 
 describe("openWorktree", () => {
   it("creates the branch from the base and a worktree for it", async () => {
@@ -162,7 +196,7 @@ describe("findCommit", () => {
 describe("pushBranch", () => {
   const remoteSha = () => fx.git(fx.remote, "rev-parse", "refs/heads/night/demo").trim();
 
-  async function pushWith(plan: PushStep[], extra: { tries?: number } = {}) {
+  async function pushWith(plan: PushStep[], extra: { tries?: number; waitMs?: number | undefined } = {}) {
     const wrapper = makeGitWrapper(fx.dir, plan);
     const waits: number[] = [];
     const worktree = await open();
@@ -210,6 +244,12 @@ describe("pushBranch", () => {
     expect(wrapper.pushes()).toBe(3);
     expect(waits).toEqual([10, 20]);
     expect(() => remoteSha()).toThrow();
+  });
+
+  it("waits out an unreachable GitHub for at least five minutes unless told otherwise", async () => {
+    const { push, waits } = await pushWith(Array.from({ length: 20 }, () => "network" as const), { waitMs: undefined });
+    await expect(push()).rejects.toThrow(/Could not resolve host/);
+    expect(waits.reduce((sum, ms) => sum + ms, 0)).toBeGreaterThanOrEqual(300_000);
   });
 
   it("does not retry a rejected push, and never forces it", async () => {

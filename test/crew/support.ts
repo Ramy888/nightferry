@@ -114,6 +114,8 @@ export interface TirionStep {
   do?: "complete" | "drop" | "silent" | "garbage" | "hang" | "forever";
   /** Written into the working directory. */
   file?: string;
+  /** More files to write there, with what they hold. */
+  files?: Record<string, string>;
   /** `final_text`; null writes null. */
   text?: string | null;
   status?: string;
@@ -126,6 +128,8 @@ export interface TirionCall {
   profile: string | null;
   prompt: string;
   resultExisted: boolean;
+  /** The names in its environment. */
+  env: string[];
 }
 
 export interface FakeTirion {
@@ -161,6 +165,7 @@ state.calls.push({
   profile: process.env.TIRION_BUILD_PROVIDER_PROFILE || null,
   prompt: fs.readFileSync(flag("--prompt").slice(1), "utf8"),
   resultExisted: fs.existsSync(resultFile),
+  env: Object.keys(process.env),
 });
 fs.writeFileSync(statePath, JSON.stringify(state));
 const folder = path.dirname(statePath);
@@ -184,6 +189,10 @@ const waitFor = async (file) => {
   if (kind === "hang") {
     fs.writeFileSync(statePath + ".started", "1");
     await waitFor(statePath + ".release");
+  }
+  for (const [file, text] of Object.entries(step.files || {})) {
+    fs.mkdirSync(path.dirname(path.join(process.cwd(), file)), { recursive: true });
+    fs.writeFileSync(path.join(process.cwd(), file), text);
   }
   if (step.file) fs.writeFileSync(path.join(process.cwd(), step.file), "work of " + flag("--session-id"));
   if (kind === "garbage") {
@@ -242,6 +251,8 @@ export interface GhState {
   calls: string[][];
   /** The head a pull request created by the fake starts with. */
   headSha: string;
+  /** A bare repository whose branches say where open pull requests are, instead of `headSha`. */
+  remote?: string;
   /** `pr create` creates the pull request and then fails, as if killed before noticing. */
   createFails?: boolean;
   /** `pr create` fails without creating anything. */
@@ -282,14 +293,23 @@ const fail = (message) => {
   process.stderr.write(message + "\\n");
   process.exit(1);
 };
+if (args[0] === "--version") {
+  process.stdout.write("gh version 2\\n");
+  process.exit(0);
+}
 const verb = args[1];
+const headOf = (branch) => state.remote
+  ? require("node:child_process").execFileSync("git", ["rev-parse", "refs/heads/" + branch], { cwd: state.remote, encoding: "utf8" }).trim()
+  : state.headSha;
+if (state.remote) for (const pr of state.prs) if (pr.state === "OPEN") pr.headRefOid = headOf(pr.head);
 const created = () => {
   const number = state.prs.length + 1;
-  state.prs.push({ number, head: flag("--head"), state: "OPEN", headRefOid: state.headSha });
+  state.prs.push({ number, head: flag("--head"), state: "OPEN", headRefOid: headOf(flag("--head")) });
   return number;
 };
 const target = () => state.prs.find((candidate) => String(candidate.number) === args[2]);
 function main() {
+  if (args[0] === "api" && verb === "user") answer({ login: "captain" });
   if (args[0] !== "pr") fail("unsupported " + args.join(" "));
   if (verb === "list") {
     if (state.failList) fail("HTTP 401");
@@ -308,6 +328,7 @@ function main() {
   }
   const pr = target();
   if (!pr) fail("no pull request " + args[2]);
+  if (verb === "edit") answer({});
   if (verb === "view") answer({ state: pr.state, headRefOid: pr.headRefOid });
   if (verb === "merge") {
     if (state.moveHeadOnMerge) pr.headRefOid = state.moveHeadOnMerge;
@@ -352,7 +373,7 @@ export type PushStep = "network" | "silent" | "real";
 export interface GitWrapper {
   command: string;
   env: NodeJS.ProcessEnv;
-  /** How many times `git push` was started. */
+  /** How many times `git push` or `git fetch` was started. */
   pushes(): number;
 }
 
@@ -360,7 +381,7 @@ const GIT_SOURCE = `
 const { spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const args = process.argv.slice(2);
-if (args[0] === "push") {
+if (args[0] === "push" || args[0] === "fetch") {
   fs.appendFileSync(process.env.GIT_FAKE_LOG, "push\\n");
   const plan = JSON.parse(fs.readFileSync(process.env.GIT_FAKE_PLAN, "utf8"));
   const next = plan.shift() || "real";
@@ -375,7 +396,7 @@ const result = spawnSync("git", args, { stdio: "inherit" });
 process.exit(result.status === null ? 1 : result.status);
 `;
 
-/** A `git` that plays the pushes in `plan` (then pushes for real) and passes everything else to the real git. */
+/** A `git` that plays the pushes and fetches in `plan` (then does them for real) and passes everything else to the real git. */
 export function makeGitWrapper(dir: string, plan: PushStep[]): GitWrapper {
   const planFile = join(dir, "git-plan.json");
   const logFile = join(dir, "git-pushes.log");
