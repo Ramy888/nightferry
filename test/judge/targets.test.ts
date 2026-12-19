@@ -5,7 +5,14 @@ import { targets } from "../../target/targets.ts";
 
 describe("targets", () => {
   it("are registered by name", () => {
-    expect([...targets.keys()]).toEqual(["certificates", "event-outbox"]);
+    expect([...targets.keys()]).toEqual([
+      "certificates",
+      "event-outbox",
+      "certificate-order-id",
+      "token-auth-method",
+      "certificate-project",
+      "secret-version-redaction",
+    ]);
   });
 });
 

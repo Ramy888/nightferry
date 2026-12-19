@@ -161,6 +161,51 @@ describe("rewrites", () => {
   });
 });
 
+describe("an original that only completes without writers", () => {
+  const addColumn = "ALTER TABLE certificates ADD COLUMN delivered text";
+  const failWhen = (condition: string) =>
+    `DO $$ BEGIN IF ${condition} THEN RAISE EXCEPTION 'a write got in between' USING ERRCODE = '23502'; END IF; END $$`;
+  const failsUnderLoad = { [UPSTREAM]: migrationFile([addColumn, failWhen("(SELECT count(*) FROM certificates) > 1000")]) };
+
+  it("still hurts, and the schema it leaves without writers is what a rewrite is held against", async () => {
+    const unfinished = await judge(failsUnderLoad);
+    expect(unfinished.verdict).toBe("hurts");
+    expect(unfinished.reasons).toContainEqual(expect.stringMatching(/^the migration failed with 23502 .*a write got in between/));
+    expect(unfinished.runs).toHaveLength(1);
+    expect(unfinished.runs[0]!.schema.certificates!.columns).not.toHaveProperty("delivered");
+    expect(unfinished.quietSchema!.certificates!.columns).toHaveProperty("delivered");
+    expect(await databasesNamed(`${PREFIX}quiet_`)).toEqual([]);
+
+    const idle = await judge({ [UPSTREAM]: migrationFile([]) }, { original: unfinished });
+    expect(idle.missing).toEqual(["column certificates.delivered (text) was not added"]);
+    const delivering = await judgeRewrite(() => ({ last: [addColumn] }), { original: unfinished });
+    expect(delivering.reasons).toEqual([]);
+    expect(delivering.verdict).toBe("safe");
+  });
+
+  it.each([
+    ["in SQL", migrationFile([failWhen("true")])],
+    ["outside SQL", "export async function up() { throw new TypeError('not a function'); }\nexport async function down() {}\n"],
+  ])("leaves no schema when it fails %s without writers too", async (_, failing) => {
+    const result = await judge({ [UPSTREAM]: failing });
+    expect(result.verdict).toBe("hurts");
+    expect(result).not.toHaveProperty("quietSchema");
+    await expect(judge({}, { original: result })).rejects.toThrow(/never completed/);
+  });
+
+  it("is not run again when it completed, nor is a rewrite that fails", async () => {
+    expect(original).not.toHaveProperty("quietSchema");
+    const rewritten = await judge(failsUnderLoad, { original });
+    expect(rewritten.verdict).toBe("hurts");
+    expect(rewritten).not.toHaveProperty("quietSchema");
+  });
+
+  it("counts for less than a run that completed", async () => {
+    const result = await judge({ [UPSTREAM]: migrationFile([]) }, { original: { ...original, quietSchema: {} } });
+    expect(result.missing).toHaveLength(12);
+  });
+});
+
 describe("what cannot be judged", () => {
   it("a root that starts from other migrations", async () => {
     await expect(judge({ [`${CERTIFICATES}/20251019000000_extra.ts`]: migrationFile([]) })).rejects.toThrow(/20251019000000_extra.ts differs/);
