@@ -3,7 +3,7 @@ import { rehearse } from "../../src/rehearsal/rehearse.ts";
 import { migrateTo } from "../../target/event-outbox/migrate.ts";
 import { seed } from "../../target/event-outbox/seed.ts";
 import { outboxWriters } from "../../target/event-outbox/writers.ts";
-import { adminUrl, dropTargetDatabase, freshDatabase, MIGRATIONS } from "./support.ts";
+import { adminUrl, byCode, dropTargetDatabase, freshDatabase, MIGRATIONS } from "./support.ts";
 
 const TEMPLATE = "nf_test_target_rehearse_tpl";
 const COPY = "nf_test_target_rehearse_copy";
@@ -31,7 +31,7 @@ describe("rehearse the event outbox", () => {
     });
 
     expect(["completed", "failed"]).toContain(result.outcome.status);
-    expect(Object.keys(result.writers).sort()).toEqual(outboxWriters.map((w) => w.name).sort());
+    expect(Object.keys(result.writers).sort(byCode)).toEqual(outboxWriters.map((w) => w.name).sort(byCode));
     for (const stats of Object.values(result.writers)) {
       expect(stats.attempts).toBeGreaterThan(0);
     }

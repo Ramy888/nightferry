@@ -11,6 +11,7 @@ import {
   EventResultStatus,
   MAX_OUTBOX_ATTEMPTS,
 } from "../../target/event-outbox/src/outbox-entry.ts";
+import { byCode } from "./support.ts";
 
 export type TStoredOutboxRow = {
   id: string;
@@ -120,7 +121,7 @@ export const describeOutboxEntryStoreContract = (name: string, setup: TSetup) =>
         a.entries.map((entry) => entry.id),
         b.entries.map((entry) => entry.id),
       ];
-      expect([...idsA, ...idsB].sort()).toEqual([...written].sort());
+      expect([...idsA, ...idsB].sort(byCode)).toEqual([...written].sort(byCode));
       expect(idsA).toEqual(written.filter((id) => idsA.includes(id)));
       expect(idsB).toEqual(written.filter((id) => idsB.includes(id)));
       expect(a.lockToken).not.toBe(b.lockToken);

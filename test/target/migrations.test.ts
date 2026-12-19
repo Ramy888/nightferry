@@ -1,7 +1,7 @@
 import { knex } from "knex";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { migrateTo } from "../../target/event-outbox/migrate.ts";
-import { dropTargetDatabase, freshDatabase, MIGRATIONS, withClient } from "./support.ts";
+import { byCode, dropTargetDatabase, freshDatabase, MIGRATIONS, withClient } from "./support.ts";
 
 const DATABASE = "nf_test_target_migrations";
 let url: string;
@@ -72,24 +72,24 @@ const BASE_INDEXES = [
   "event_outbox_undelivered_idx",
 ];
 
-const names = (record: Record<string, unknown>) => Object.keys(record).sort();
+const names = (record: Record<string, unknown>) => Object.keys(record).sort(byCode);
 
 const notNull = (cols: Record<string, Column>) =>
   Object.values(cols)
     .filter((c) => c.is_nullable === "NO")
     .map((c) => c.column_name)
-    .sort();
+    .sort(byCode);
 
 describe("event outbox migrations", () => {
   it("creates the table, its partial indexes and the idempotency index", async () => {
     await migrateTo(url, MIGRATIONS.first);
 
     const cols = await columns();
-    expect(names(cols)).toEqual([...BASE_COLUMNS, "idempotencyKey"].sort());
+    expect(names(cols)).toEqual([...BASE_COLUMNS, "idempotencyKey"].sort(byCode));
     expect(notNull(cols)).toEqual(NOT_NULL);
     expect(cols.status!.column_default).toContain("pending");
     const idx = await indexes();
-    expect(names(idx)).toEqual([...BASE_INDEXES, "event_outbox_idempotency_idx"].sort());
+    expect(names(idx)).toEqual([...BASE_INDEXES, "event_outbox_idempotency_idx"].sort(byCode));
     expect(idx.event_outbox_drain_idx).toContain("(consumer, id, \"nextRetryAt\")");
     expect(idx.event_outbox_drain_idx).toMatch(/WHERE .*'pending'.*'retry'/);
     expect(idx.event_outbox_idempotency_idx).toContain("UNIQUE");
@@ -117,12 +117,12 @@ describe("event outbox migrations", () => {
     await migrateTo(url, MIGRATIONS.second);
 
     const cols = await columns();
-    expect(names(cols)).toEqual([...BASE_COLUMNS, "eventId", "idempotencyKey"].sort());
+    expect(names(cols)).toEqual([...BASE_COLUMNS, "eventId", "idempotencyKey"].sort(byCode));
     expect(cols.eventId!.is_nullable).toBe("YES");
     expect(cols.eventId!.column_default).toBeNull();
     const idx = await indexes();
     expect(names(idx)).toEqual(
-      [...BASE_INDEXES, "event_outbox_idempotency_idx", "event_outbox_event_id_idx"].sort(),
+      [...BASE_INDEXES, "event_outbox_idempotency_idx", "event_outbox_event_id_idx"].sort(byCode),
     );
     expect(idx.event_outbox_event_id_idx).toContain("UNIQUE");
     expect(idx.event_outbox_event_id_idx).toContain('(consumer, "eventId")');
@@ -133,10 +133,10 @@ describe("event outbox migrations", () => {
     await migrateTo(url, MIGRATIONS.third);
 
     const cols = await columns();
-    expect(names(cols)).toEqual([...BASE_COLUMNS, "eventId"].sort());
-    expect(notNull(cols)).toEqual([...NOT_NULL, "eventId"].sort());
+    expect(names(cols)).toEqual([...BASE_COLUMNS, "eventId"].sort(byCode));
+    expect(notNull(cols)).toEqual([...NOT_NULL, "eventId"].sort(byCode));
     expect(cols.eventId!.column_default).toBe("gen_random_uuid()");
-    expect(names(await indexes())).toEqual([...BASE_INDEXES, "event_outbox_event_id_idx"].sort());
+    expect(names(await indexes())).toEqual([...BASE_INDEXES, "event_outbox_event_id_idx"].sort(byCode));
   });
 
   it("can be repeated, and records each migration once", async () => {
