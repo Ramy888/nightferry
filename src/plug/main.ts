@@ -48,7 +48,8 @@ interface Session extends Arguments {
   url: string;
   log: NightLog;
   logFile: string;
-  state: string;
+  /** Holds a folder of Omega's store for each database. */
+  states: string;
   nightScript: string;
   signal: AbortSignal | undefined;
 }
@@ -117,6 +118,17 @@ async function waitUntil(what: string, timeoutMs: number, check: () => Promise<b
   }
 }
 
+/** Where Omega's store for the database is. Named after Postgres's number for it, so that no argument decides a path. */
+async function stateFolder(s: Session): Promise<string | undefined> {
+  const { rows } = await s.admin.query<{ oid: number }>("SELECT oid FROM pg_database WHERE datname = $1", [s.database]);
+  return rows[0] && join(s.states, String(Number(rows[0].oid)));
+}
+
+async function removeState(s: Session): Promise<void> {
+  const folder = await stateFolder(s);
+  if (folder !== undefined) rmSync(folder, { recursive: true, force: true });
+}
+
 /** A seeded database whose night is not over yet. Only a night pulled by hand is continued by a later command. */
 async function unfinished(s: Session): Promise<Seeded | undefined> {
   if (!s.byHand || s.reset) return undefined;
@@ -140,8 +152,10 @@ async function prepare(s: Session): Promise<Seeded> {
   }
   const rows = s.rows ?? DEFAULT_ROWS;
   s.log("Plug", `seeding ${s.database} with ${rows} rows`);
-  rmSync(s.state, { recursive: true, force: true });
+  await removeState(s);
   const seeded = await seedDatabase(s.admin, s.adminUrl, s.database, rows);
+  // Another Postgres may have used the new number before.
+  await removeState(s);
   s.log("Plug", `${seeded.missing} of ${seeded.rows} rows have no eventId; the backfill takes ${seeded.batchSize} ids at a time`);
   return seeded;
 }
@@ -178,6 +192,8 @@ function describeEnd(exitCode: number | null, signal: NodeJS.Signals | null): st
 
 async function startNight(s: Session, seeded: Seeded): Promise<Night> {
   s.signal?.throwIfAborted();
+  const folder = await stateFolder(s);
+  if (folder === undefined) throw new Error(`${s.database} is gone`);
   const { rows } = await withClient(s.url, (client) =>
     client.query<{ night: number }>("INSERT INTO plug_nights SELECT count(*) + 1 FROM plug_nights RETURNING night"),
   );
@@ -187,10 +203,10 @@ async function startNight(s: Session, seeded: Seeded): Promise<Night> {
     night,
     batchSize: seeded.batchSize,
     pauseMs: s.pauseMs,
-    folder: s.state,
+    folder,
     logFile: s.logFile,
   };
-  const child = spawn(process.execPath, [s.nightScript, JSON.stringify(options)], {
+  const child = spawn(process.execPath, [s.nightScript], {
     env: { ...process.env, NIGHTFERRY_DATABASE_URL: s.adminUrl, OMEGA_TELEMETRY: "0", DO_NOT_TRACK: "1" },
     stdio: ["ignore", "pipe", "pipe", "ipc"],
   });
@@ -209,6 +225,10 @@ async function startNight(s: Session, seeded: Seeded): Promise<Night> {
     return how;
   });
   ended.catch(() => undefined);
+  // A child that cannot be told what to do must not run on; how it ended is then reported like any other end.
+  child.send(options, (error) => {
+    if (error) child.kill();
+  });
   s.signal?.addEventListener("abort", () => child.kill(), { once: true });
   s.log("Plug", `night ${night} runs as process ${child.pid}`);
   return { pid: child.pid, ended, outcome: () => outcome, kill: () => void child.kill("SIGKILL") };
@@ -318,8 +338,8 @@ async function runSession(s: Session): Promise<number> {
     return over && (await showProof(s)) ? 0 : 1;
   } finally {
     if (over && !s.keep) {
+      await removeState(s);
       await dropDatabase(s.admin, s.database);
-      rmSync(s.state, { recursive: true, force: true });
     } else {
       s.log("Plug", `${s.database} is kept`);
     }
@@ -343,7 +363,7 @@ export async function main(args: string[], env: NodeJS.ProcessEnv, settings: Com
       url: databaseUrl(adminUrl, options.database),
       log: openNightLog(logFile, { now, echo: print }),
       logFile,
-      state: join(folder, "state", options.database),
+      states: join(folder, "state"),
       nightScript: settings.nightScript ?? NIGHT_SCRIPT,
       signal: settings.signal,
     });

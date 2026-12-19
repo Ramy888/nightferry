@@ -57,6 +57,7 @@ describe("plug-test", () => {
     const log = readFileSync(join(folder, "runs", "plug", logs[0]!), "utf8");
     expect(log).toMatch(/Backfiller {2}batch 34: ids 331 to 340, \d+ rows filled/);
     expect(log).toContain("the work survived kill -9");
+    expect(readdirSync(join(folder, "runs", "plug", "state"))).toEqual([]);
     expect(await databaseExists(DATABASE)).toBe(false);
   }, TIMEOUT_MS);
 
@@ -66,6 +67,18 @@ describe("plug-test", () => {
     expect(printed).toContain("FAIL  resumed at: batch 1 instead of batch 34");
     expect(printed).toContain("NOT proved: resumed at");
     expect(await databaseExists(DATABASE)).toBe(true);
+  }, TIMEOUT_MS);
+
+  it("names the folder of a kept night after Postgres's number for the database, and removes it with the database", async () => {
+    const kept = async () => {
+      await inProcess([...few, "--keep"], { nightScript: FORGETFUL_NIGHT });
+      const { rows } = await asAdmin((admin) =>
+        admin.query<{ oid: number }>("SELECT oid FROM pg_database WHERE datname = $1", [DATABASE]),
+      );
+      expect(readdirSync(join(folder, "state"))).toEqual([String(rows[0]!.oid)]);
+      return rows[0]!.oid;
+    };
+    expect(await kept()).not.toBe(await kept());
   }, TIMEOUT_MS);
 
   it("fails the proof when forgotten rows are written again", async () => {

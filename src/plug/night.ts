@@ -1,24 +1,30 @@
+import { once } from "node:events";
 import { existsSync, mkdirSync, realpathSync } from "node:fs";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createOmega, DurableRunController, SqliteDurableRunStore, tool } from "@future-agi/omega-core";
 import type { ModelProvider } from "@future-agi/omega-core";
+import { z } from "zod";
 import { runBackfill } from "../backfill/backfill.ts";
 import { openNightLog, type NightLog } from "../night/log.ts";
 import { runNight, type Check, type Stage } from "../night/night.ts";
 import { databaseUrl, messageOf } from "../rehearsal/db.ts";
 import { backfillUrl, DEFAULT_URL, planFor, requireOwnName, withClient } from "./database.ts";
 
-/** What the parent hands to the child process, as JSON. The database's address goes through the environment instead. */
-export interface NightArguments {
-  database: string;
-  night: number;
-  batchSize: number;
-  pauseMs: number;
+const absolutePath = z.string().refine(isAbsolute, "must be an absolute path");
+
+const argumentsShape = z.strictObject({
+  database: z.string(),
+  night: z.int().positive(),
+  batchSize: z.int().positive(),
+  pauseMs: z.int().nonnegative(),
   /** Where Omega's store is kept from one night to the next. */
-  folder: string;
-  logFile: string;
-}
+  folder: absolutePath,
+  logFile: absolutePath,
+});
+
+/** What the parent sends to the child process over their channel. The database's address goes through the environment instead. */
+export type NightArguments = z.infer<typeof argumentsShape>;
 
 export interface PlugNightOptions extends Omit<NightArguments, "database" | "logFile"> {
   url: string;
@@ -127,12 +133,29 @@ export async function plugNight(options: PlugNightOptions): Promise<boolean> {
   }
 }
 
+/** Throws when the message is not the arguments of a night in a database of this test. */
+export function readNightArguments(message: unknown): NightArguments {
+  const { data, error } = argumentsShape.safeParse(message);
+  if (error) {
+    const problems = error.issues.map((issue) => [...issue.path, issue.message].join(": "));
+    throw new Error(`bad arguments: ${problems.join("; ")}`);
+  }
+  requireOwnName(data.database);
+  return data;
+}
+
 /** Runs the night as the whole process. It ends with its parent, so no night is left running with nobody to see it. */
 export async function runNightCommand(settings: Pick<PlugNightOptions, "backfill"> = {}): Promise<void> {
+  // Also so when the parent went away before this line.
+  if (!process.connected) {
+    console.error("plug-test night: start this with: npm run plug-test");
+    process.exit(1);
+  }
   process.once("disconnect", () => process.exit(1));
   try {
-    const { database, logFile, ...rest } = JSON.parse(process.argv[2] ?? "") as NightArguments;
-    const url = databaseUrl(process.env.NIGHTFERRY_DATABASE_URL ?? DEFAULT_URL, requireOwnName(database));
+    const [message] = await once(process, "message");
+    const { database, logFile, ...rest } = readNightArguments(message);
+    const url = databaseUrl(process.env.NIGHTFERRY_DATABASE_URL ?? DEFAULT_URL, database);
     const done = await plugNight({ ...rest, ...settings, url, log: openNightLog(logFile, { echo: console.log }) });
     process.exit(done ? 0 : 1);
   } catch (error) {
