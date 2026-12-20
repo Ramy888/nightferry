@@ -11,8 +11,10 @@ const TABLE = TableName.Certificate;
 const ORDER_CHECK = `${TABLE}_order_id_not_null`;
 const ORDER_SYNC = "join_renewed_certificate_order";
 
-const BATCH = 1000;
-const PAUSE_MS = 20;
+// A full page has no room for the new version of a row, which then moves and needs a new entry in every index. So a batch
+// changes a few rows per page: Postgres clears their old versions after the commit, and the next rows fit in that space.
+const BATCH_PAGES = 128;
+const ROWS_PER_PAGE = 2;
 
 // Upstream lets the first renewal of a certificate join its order; every later one starts an order of its own. So this
 // is the certificate whose order `c` shares, or null when `c` is the head of a chain.
@@ -76,14 +78,18 @@ async function syncOrders(trx: Knex.Transaction): Promise<void> {
   `);
 }
 
-/** Gives the certificates after `last` an order, each together with its whole chain, and returns the last id it looked at. */
-async function orderBatch(trx: Knex.Transaction, last: string | null): Promise<string | undefined> {
+/** Gives a few certificates on each page from `page` on an order, with their whole chains, and returns how many it picked. */
+async function orderBatch(trx: Knex.Transaction, page: number): Promise<number> {
   // The new column has no statistics, and a wrong guess would read the whole table for every batch.
   await trx.raw("SET LOCAL enable_seqscan = off");
   const { rows } = await trx.raw<{ rows: { id: string }[] }>(
-    `SELECT "id" FROM "${TABLE}" WHERE ?::uuid IS NULL OR "id" > ?::uuid ORDER BY "id" LIMIT ${BATCH}`,
-    [last, last]
+    `SELECT "id" FROM (
+       SELECT "id", ROW_NUMBER() OVER (PARTITION BY (ctid::text::point)[0] ORDER BY ctid) AS place
+       FROM "${TABLE}" WHERE ctid >= ?::tid AND ctid < ?::tid AND "orderId" IS NULL
+     ) AS unordered WHERE place <= ${ROWS_PER_PAGE}`,
+    [`(${page},0)`, `(${page + BATCH_PAGES},0)`]
   );
+  if (rows.length === 0) return 0;
   const ids = rows.map(({ id }) => id);
   await trx.raw(
     `${CHAINS}
@@ -109,20 +115,36 @@ async function orderBatch(trx: Knex.Transaction, last: string | null): Promise<s
     `UPDATE "${TABLE}" SET "orderId" = gen_random_uuid() WHERE "id" = ANY (?::uuid[]) AND "orderId" IS NULL`,
     [ids]
   );
-  return ids.at(-1);
+  return ids.length;
 }
 
-// `runBackfill` cannot do this: it walks an integer key, and the table has only a uuid. One walk is enough, because the
-// default gives every new certificate an order.
-async function orderCertificates(knex: Knex): Promise<void> {
-  let last: string | null = null;
-  for (;;) {
-    const from: string | null = last;
-    const reached: string | undefined = await briefly(knex, (trx) => orderBatch(trx, from));
-    if (reached === undefined) return;
-    last = reached;
-    await defaultSleep(PAUSE_MS);
+/** Walks the table once in the order it is stored, and returns how many certificates it picked. */
+async function orderPages(knex: Knex): Promise<number> {
+  const { rows } = await knex.raw<{ rows: { pages: number }[] }>(
+    `SELECT (pg_relation_size('"${TABLE}"') / current_setting('block_size')::int)::int AS pages`
+  );
+  const pages = rows[0]?.pages ?? 0;
+  let ordered = 0;
+  let page = 0;
+  while (page < pages) {
+    const from = page;
+    const began = performance.now();
+    const picked = await briefly(knex, (trx) => orderBatch(trx, from));
+    ordered += picked;
+    if (picked === 0) page += BATCH_PAGES;
+    // Resting as long as the batch took slows the migration down when the disk falls behind.
+    await defaultSleep(performance.now() - began);
   }
+  return ordered;
+}
+
+// `runBackfill` cannot do this: it walks an integer key, and the table has only a uuid.
+async function orderCertificates(knex: Knex): Promise<void> {
+  // An update by the app may move a certificate to a page the walk does not reach, so it ends with a walk that finds none.
+  let picked: number;
+  do {
+    picked = await orderPages(knex);
+  } while (picked > 0);
 }
 
 async function requireOrder(knex: Knex): Promise<void> {

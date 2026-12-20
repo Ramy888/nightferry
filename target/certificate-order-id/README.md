@@ -24,11 +24,21 @@ order. The rewrite delivers the same column, default and orders in steps that ea
 
 1. The column, its default and a trigger come together, without reading a row. No certificate is written without an order
    from then on.
-2. The existing certificates get their orders in batches of 1,000 with a pause of 20 ms. A batch fills whole chains of
-   renewals, so a chain never ends up with two orders, also after an interruption. As upstream's UPDATE did, this stamps
-   `updatedAt`. The loop is the migration's own: `runBackfill` walks an integer key, and the table has only a uuid.
+2. The existing certificates get their orders in batches that walk the table in the order it is stored: two certificates on
+   each of 128 pages, with a rest as long as the batch took. A batch fills whole chains of renewals, so a chain never ends
+   up with two orders, also after an interruption. The walk repeats until it finds no certificate without an order, because
+   an update by the app may move one behind it. As upstream's UPDATE did, this stamps `updatedAt`. The loop is the
+   migration's own: `runBackfill` walks an integer key, and the table has only a uuid.
 3. A check is added NOT VALID and then validated, while writes go on. With it, `SET NOT NULL` need not read the table. The
    check is dropped again.
+
+The batches are small per page to spare the disk. The first rewrite took 1,000 certificates at a time in the order of their
+ids. No write waited for a lock, yet some waited up to 20 s for the disk: every changed row moved to another page and needed
+a new entry in every index. With a few rows per page, Postgres clears the old versions after each commit and the next rows
+fit in their place. For a million certificates that writes 2.4 GB of pages; large batches in the order of the pages wrote
+11 GB. In four runs the longest blocked write was 5, 8, 59 and 8,344 ms, so a slow disk can still hold up a write. A
+transaction that stays open for long keeps Postgres from clearing old versions, so do not run this next to one. Finding
+rows by page needs Postgres 14 or later to be fast.
 
 Every strong lock is asked for with a `lock_timeout` of 100 ms and asked for again after a pause, through `briefly` in
 `../certificates/online.ts`.

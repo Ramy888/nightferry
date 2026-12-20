@@ -68,6 +68,14 @@ const untilWaitingFor = (client: Client, lock: string) =>
     return rowCount! > 0;
   });
 
+/** Stops the migration in its first batch for as long as another session holds the advisory lock. */
+const stopInFirstBatch = () =>
+  db.raw(`
+    CREATE FUNCTION stop_batch() RETURNS trigger AS $$
+    BEGIN PERFORM pg_advisory_xact_lock_shared(1); RETURN NEW; END; $$ LANGUAGE plpgsql;
+    CREATE TRIGGER stop_batch BEFORE UPDATE ON certificates FOR EACH ROW EXECUTE FUNCTION stop_batch()
+  `);
+
 /** Runs `up` against a transaction that begins with `hold`, and commits it once `use` is over. `up` must succeed. */
 const migrateAgainst = (hold: string, use: (other: Client, holder: Client) => Promise<unknown>) =>
   withClient(url, (holder) =>
@@ -134,13 +142,33 @@ describe("the order migration on a running app", () => {
     await expectAgreement();
   });
 
+  it("changes most certificates in place, so that the table hardly grows", async () => {
+    const pages = async () => (await db.raw(`SELECT pg_relation_size('certificates')::int / 8192 AS n`)).rows[0].n as number;
+    const before = await pages();
+
+    await migration.up(db);
+
+    // Moving every certificate would double it.
+    expect(await pages()).toBeLessThan(before * 1.4);
+  });
+
+  it("finds the certificates an update moves to the end of the table while it walks", async () => {
+    await stopInFirstBatch();
+
+    await migrateAgainst("SELECT pg_advisory_lock(1)", async (client, holder) => {
+      await untilWaitingFor(client, "advisory");
+      const last = Array.from({ length: 1000 }, (_, index) => certificate(ROWS - index));
+      await holder.query(`UPDATE certificates SET "status" = "status" WHERE "id" = ANY ($1::uuid[])`, [last]);
+      await holder.query("COMMIT");
+      await holder.query("SELECT pg_advisory_unlock(1)");
+    });
+
+    expect(Object.values(await orders())).not.toContain(null);
+    await expectAgreement();
+  });
+
   it("takes over the order of a renewal that is linked while its original is filled", async () => {
-    // Stops the migration in its first batch for as long as another session holds the advisory lock.
-    await db.raw(`
-      CREATE FUNCTION stop_batch() RETURNS trigger AS $$
-      BEGIN PERFORM pg_advisory_xact_lock_shared(1); RETURN NEW; END; $$ LANGUAGE plpgsql;
-      CREATE TRIGGER stop_batch BEFORE UPDATE ON certificates FOR EACH ROW EXECUTE FUNCTION stop_batch()
-    `);
+    await stopInFirstBatch();
     let renewal = "";
 
     await migrateAgainst("SELECT pg_advisory_lock(1)", async (client, holder) => {
