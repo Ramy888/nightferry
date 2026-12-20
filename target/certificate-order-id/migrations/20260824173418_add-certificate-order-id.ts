@@ -45,7 +45,9 @@ const CHAINS = `
 
 /**
  * Lets a renewal that a release links to its original join the order, as the running release does not know about orders.
- * The lock on the original makes this wait for a batch that is giving it an order, and the batch wait for this.
+ * The lock on the original makes this wait for a batch that is giving it an order. It also makes two renewals of one
+ * original take turns: the second reads the siblings only once the first has committed, because in a function every
+ * statement sees what was committed before it began, so only one of them can join the order.
  */
 async function syncOrders(trx: Knex.Transaction): Promise<void> {
   await trx.raw(`
@@ -78,10 +80,16 @@ async function syncOrders(trx: Knex.Transaction): Promise<void> {
   `);
 }
 
-/** Gives a few certificates on each page from `page` on an order, with their whole chains, and returns how many it picked. */
-async function orderBatch(trx: Knex.Transaction, page: number): Promise<number> {
-  // The new column has no statistics, and a wrong guess would read the whole table for every batch.
-  await trx.raw("SET LOCAL enable_seqscan = off");
+interface Batch {
+  picked: number;
+  filled: number;
+}
+
+/**
+ * Gives a few certificates on each page from `page` on an order, with the rest of their chains that has none yet. Returns
+ * how many certificates without an order it picked and how many it filled.
+ */
+async function orderBatch(trx: Knex.Transaction, page: number): Promise<Batch> {
   const { rows } = await trx.raw<{ rows: { id: string }[] }>(
     `SELECT "id" FROM (
        SELECT "id", ROW_NUMBER() OVER (PARTITION BY (ctid::text::point)[0] ORDER BY ctid) AS place
@@ -89,15 +97,21 @@ async function orderBatch(trx: Knex.Transaction, page: number): Promise<number> 
      ) AS unordered WHERE place <= ${ROWS_PER_PAGE}`,
     [`(${page},0)`, `(${page + BATCH_PAGES},0)`]
   );
-  if (rows.length === 0) return 0;
+  if (rows.length === 0) return { picked: 0, filled: 0 };
   const ids = rows.map(({ id }) => id);
-  await trx.raw(
+  // Locks only what still needs an order. A whole chain is locked or none of it, so a chain never gets two orders; if the
+  // app holds one of its certificates, the lock_timeout of `briefly` ends the batch and it is tried again.
+  const locked = await trx.raw<{ rows: { id: string }[] }>(
     `${CHAINS}
-     SELECT 1 FROM "${TABLE}" WHERE "id" = ANY (ARRAY(SELECT "id" FROM chain)) ORDER BY "id" FOR NO KEY UPDATE`,
-    [ids]
+     SELECT "id" FROM "${TABLE}"
+     WHERE ("id" = ANY (ARRAY(SELECT "id" FROM chain)) OR "id" = ANY (?::uuid[])) AND "orderId" IS NULL
+     ORDER BY "id" FOR NO KEY UPDATE`,
+    [ids, ids]
   );
+  const lockedIds = locked.rows.map(({ id }) => id);
+  if (lockedIds.length === 0) return { picked: ids.length, filled: 0 };
   // Reads the chains again: a renewal may have joined one before it was locked, with an order the chain then takes over.
-  await trx.raw(
+  const chained = await trx.raw<{ rowCount: number }>(
     `${CHAINS},
      orders AS (
        SELECT chain.head,
@@ -107,35 +121,36 @@ async function orderBatch(trx: Knex.Transaction, page: number): Promise<number> 
      )
      UPDATE "${TABLE}" AS target SET "orderId" = orders."orderId"
      FROM chain JOIN orders ON orders.head = chain.head
-     WHERE target."id" = chain."id" AND target."orderId" IS NULL`,
-    [ids]
+     WHERE target."id" = chain."id" AND target."id" = ANY (?::uuid[]) AND target."orderId" IS NULL`,
+    [ids, lockedIds]
   );
   // Certificates renewed from each other in a circle have no head.
-  await trx.raw(
+  const circled = await trx.raw<{ rowCount: number }>(
     `UPDATE "${TABLE}" SET "orderId" = gen_random_uuid() WHERE "id" = ANY (?::uuid[]) AND "orderId" IS NULL`,
-    [ids]
+    [lockedIds]
   );
-  return ids.length;
+  return { picked: ids.length, filled: chained.rowCount + circled.rowCount };
 }
 
-/** Walks the table once in the order it is stored, and returns how many certificates it picked. */
+/** Walks the table once in the order it is stored, and returns how many certificates without an order it found. */
 async function orderPages(knex: Knex): Promise<number> {
   const { rows } = await knex.raw<{ rows: { pages: number }[] }>(
     `SELECT (pg_relation_size('"${TABLE}"') / current_setting('block_size')::int)::int AS pages`
   );
   const pages = rows[0]?.pages ?? 0;
-  let ordered = 0;
+  let found = 0;
   let page = 0;
   while (page < pages) {
     const from = page;
     const began = performance.now();
-    const picked = await briefly(knex, (trx) => orderBatch(trx, from));
-    ordered += picked;
-    if (picked === 0) page += BATCH_PAGES;
+    const { picked, filled } = await briefly(knex, (trx) => orderBatch(trx, from));
+    found += picked;
+    // Moves on once the pages hold nothing left to fill, so it never locks the same certificates again.
+    if (filled === 0) page += BATCH_PAGES;
     // Resting as long as the batch took slows the migration down when the disk falls behind.
     await defaultSleep(performance.now() - began);
   }
-  return ordered;
+  return found;
 }
 
 // `runBackfill` cannot do this: it walks an integer key, and the table has only a uuid.

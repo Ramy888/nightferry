@@ -40,12 +40,17 @@ fit in their place. For a million certificates that writes 2.4 GB of pages; larg
 transaction that stays open for long keeps Postgres from clearing old versions, so do not run this next to one. Finding
 rows by page needs Postgres 14 or later to be fast.
 
+A batch locks only certificates that still have no order, and fills only those. It moves on to the next pages once it
+fills nothing there, so it never locks the same certificates twice. If the app holds a certificate in a chain, the batch
+gives up at its `lock_timeout` and tries again; it does not skip that certificate, so a chain is never split.
+
 Every strong lock is asked for with a `lock_timeout` of 100 ms and asked for again after a pause, through `briefly` in
 `../certificates/online.ts`.
 
 The trigger gives the first renewal of a certificate the order of its original when a release sets
 `renewedFromCertificateId`. The running release does not know about orders, and with upstream's migration its renewals would
-get an order of their own. The trigger locks the original until the writing transaction ends.
+get an order of their own. The trigger locks the original until the writing transaction ends. That lock also makes two renewals of the same
+original take turns, so only one of them joins its order, even when both are issued at once.
 
 `down` removes the trigger, the default and NOT NULL, but keeps the column and its orders, where upstream's dropped them.
 Nothing has to be contracted later except the trigger, which may stay: it agrees with what the next release does.

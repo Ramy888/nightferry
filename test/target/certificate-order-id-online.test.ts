@@ -68,11 +68,16 @@ const untilWaitingFor = (client: Client, lock: string) =>
     return rowCount! > 0;
   });
 
-/** Stops the migration in its first batch for as long as another session holds the advisory lock. */
+const APP = "app";
+
+/** Stops the migration in its first batch for as long as another session holds the advisory lock. Spares the app. */
 const stopInFirstBatch = () =>
   db.raw(`
     CREATE FUNCTION stop_batch() RETURNS trigger AS $$
-    BEGIN PERFORM pg_advisory_xact_lock_shared(1); RETURN NEW; END; $$ LANGUAGE plpgsql;
+    BEGIN
+      IF current_setting('application_name') <> '${APP}' THEN PERFORM pg_advisory_xact_lock_shared(1); END IF;
+      RETURN NEW;
+    END; $$ LANGUAGE plpgsql;
     CREATE TRIGGER stop_batch BEFORE UPDATE ON certificates FOR EACH ROW EXECUTE FUNCTION stop_batch()
   `);
 
@@ -133,12 +138,35 @@ describe("the order migration on a running app", () => {
   });
 
   it("lets writes through while it waits for a long transaction on certificates", async () => {
+    // Only the running release writes here: the column the next release writes does not exist yet.
     await migrateAgainst("LOCK TABLE certificates IN ROW EXCLUSIVE MODE", async (client) => {
       await untilWaitingFor(client, "relation");
       await client.query("SET lock_timeout = '1s'");
       for (let n = 1; n <= 20; n++) await write(client, oldWriters, n);
     });
 
+    await expectAgreement();
+  });
+
+  it("lets both releases write while a batch is in flight", async () => {
+    await migration.up(db);
+    await db.raw(`ALTER TABLE certificates ALTER COLUMN "orderId" DROP NOT NULL`);
+    // The certificates the writers touch keep their orders, so the batch holds none of them.
+    await db.raw(`UPDATE certificates SET "orderId" = NULL WHERE "id" = ANY (?::uuid[])`, [[1, 2, 3, 4, 5, 6].map(certificate)]);
+    await stopInFirstBatch();
+
+    await migrateAgainst("SELECT pg_advisory_lock(1)", async (client, holder) => {
+      await untilWaitingFor(client, "advisory");
+      await client.query(`SET application_name = '${APP}'`);
+      await client.query("SET lock_timeout = '1s'");
+      for (let n = 1; n <= 20; n++) {
+        await write(client, oldWriters, n);
+        await write(client, newWriters, n);
+      }
+      await holder.query("SELECT pg_advisory_unlock(1)");
+    });
+
+    expect(Object.values(await orders())).not.toContain(null);
     await expectAgreement();
   });
 
@@ -252,6 +280,24 @@ describe("the two releases side by side", () => {
     const found = await orders();
     expect(found[first!]).toBe(found[certificate(7)]);
     expect(found[second!]).not.toBe(found[certificate(7)]);
+    await expectAgreement();
+  });
+
+  it("lets only one of two renewals that are issued at once join the order of its original", async () => {
+    const [first, second] = await withClient(url, (one) =>
+      withClient(url, async (two) => {
+        await one.query("BEGIN");
+        const early = await renew(one, certificate(7));
+        const late = renew(two, certificate(7));
+        await untilWaitingFor(one, "transactionid");
+        await one.query("COMMIT");
+        return [early, await late];
+      }),
+    );
+
+    const found = await orders();
+    expect(found[first]).toBe(found[certificate(7)]);
+    expect(found[second]).not.toBe(found[certificate(7)]);
     await expectAgreement();
   });
 
