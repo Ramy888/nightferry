@@ -1,6 +1,6 @@
 import type { Knex } from "knex";
 
-import { briefly, copyRenewalDays, syncRenewalDays } from "../online.ts";
+import { briefly, keepUpdatedAt, syncRenewalDays } from "../online.ts";
 import { TableName } from "../src/schema.ts";
 
 // Destructive, so a person signs and runs it, once no running release reads or writes "autoRenewDays" any more.
@@ -16,10 +16,16 @@ export async function up(knex: Knex): Promise<void> {
   });
 }
 
+// The column, its trigger and its days come back in one transaction, so no release ever reads "autoRenewDays" without
+// its days. That is why the copy is not in batches: ACCESS EXCLUSIVE on the config table lasts until every row is copied.
 export async function down(knex: Knex): Promise<void> {
+  const table = TableName.PkiApiEnrollmentConfig;
   await briefly(knex, async (trx) => {
-    await trx.raw(`ALTER TABLE "${TableName.PkiApiEnrollmentConfig}" ADD COLUMN IF NOT EXISTS "autoRenewDays" integer`);
+    await trx.raw(`ALTER TABLE "${table}" ADD COLUMN IF NOT EXISTS "autoRenewDays" integer`);
     await syncRenewalDays(trx);
+    await keepUpdatedAt(trx);
+    await trx.raw(
+      `UPDATE "${table}" SET "autoRenewDays" = "renewBeforeDays" WHERE "autoRenewDays" IS DISTINCT FROM "renewBeforeDays"`
+    );
   });
-  await copyRenewalDays(knex, "renewBeforeDays", "autoRenewDays");
 }

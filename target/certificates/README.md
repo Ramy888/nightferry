@@ -47,12 +47,15 @@ names, in steps that commit on their own:
 - The columns of `certificates` are added without reading a row. The indexes are built `CONCURRENTLY`, and the foreign keys
   are added `NOT VALID` and validated afterwards.
 - A step that needs a strong lock waits 100 ms for it, lets the queued writes through and tries again, up to 150 times.
-- It can run again after an interruption at any point. If the process is killed, Knex's own migration lock can stay behind;
+- It can run again after an interruption at any point: an invalid index is rebuilt, and a foreign key that was left
+  `NOT VALID` is validated. If the process is killed, Knex's own migration lock can stay behind;
   `knex migrate:unlock` frees it.
 - `down` removes what `up` added. `autoRenewDays` has the current days then, but the renewal data of certificates is lost.
 
 `contract/20251021112357_drop-auto-renew-days.ts` drops `autoRenewDays` and the trigger. Nothing runs it: a person signs it
 and runs it once no release uses the old column. After that, its own `down` has to run before the migration's `down`.
+That `down` brings back the column, the trigger and the days in one transaction, so nobody reads the column without its
+days. It blocks reads and writes of `pki_api_enrollment_configs` until every row is copied, so run it at a quiet time.
 
 The next release's API takes `renewBeforeDays`. Its schema ignores an `autoRenewDays` that a client still sends, so clients
 have to move with it.

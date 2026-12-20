@@ -45,8 +45,9 @@ async function buildIndexes(knex: Knex): Promise<void> {
   }
 }
 
-// SHARE ROW EXCLUSIVE on certificates, which blocks writes, but only for a change to the catalog: NOT VALID reads no row.
-async function addForeignKey(knex: Knex, name: string, column: string): Promise<void> {
+// Also finishes a key that an interrupted run left NOT VALID: only adding it is skipped when it exists, never validating.
+async function ensureForeignKey(knex: Knex, name: string, column: string): Promise<void> {
+  // SHARE ROW EXCLUSIVE on certificates, which blocks writes, but only for a change to the catalog: NOT VALID reads no row.
   await briefly(knex, async (trx) => {
     const { rows } = await trx.raw<{ rows: unknown[] }>(
       "SELECT 1 FROM pg_constraint WHERE conrelid = ?::regclass AND conname = ?",
@@ -58,6 +59,8 @@ async function addForeignKey(knex: Knex, name: string, column: string): Promise<
       REFERENCES "${TableName.Certificate}" ("id") ON DELETE SET NULL NOT VALID
     `);
   });
+  // SHARE UPDATE EXCLUSIVE on certificates lets writes go on while the rows are read. Does nothing to a valid key.
+  await knex.raw(`ALTER TABLE "${TableName.Certificate}" VALIDATE CONSTRAINT "${name}"`);
 }
 
 export async function up(knex: Knex): Promise<void> {
@@ -70,7 +73,7 @@ export async function up(knex: Knex): Promise<void> {
     await syncRenewalDays(trx);
   });
   // Locks one batch of rows at a time.
-  await copyRenewalDays(knex, "autoRenewDays", "renewBeforeDays");
+  await copyRenewalDays(knex);
 
   // ACCESS EXCLUSIVE on certificates, for a change to the catalog only: nullable columns without a default rewrite no row.
   await briefly(knex, (trx) =>
@@ -88,11 +91,7 @@ export async function up(knex: Knex): Promise<void> {
   // Before the foreign keys, because deleting a certificate looks for the rows that point at it.
   await buildIndexes(knex);
 
-  for (const { name, column } of FOREIGN_KEYS) {
-    await addForeignKey(knex, name, column);
-    // SHARE UPDATE EXCLUSIVE on certificates lets writes go on while the rows are read.
-    await knex.raw(`ALTER TABLE "${TableName.Certificate}" VALIDATE CONSTRAINT "${name}"`);
-  }
+  for (const { name, column } of FOREIGN_KEYS) await ensureForeignKey(knex, name, column);
 }
 
 // Takes away only what `up` added; "autoRenewDays" has held the same days all along.

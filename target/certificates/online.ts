@@ -12,8 +12,6 @@ const DEADLOCK_DETECTED = "40P01";
 
 const BATCH = 1000;
 
-export type RenewalDaysColumn = "autoRenewDays" | "renewBeforeDays";
-
 export interface BrieflyOptions {
   attempts?: number;
   pauseMs?: number;
@@ -72,19 +70,25 @@ export async function syncRenewalDays(trx: Knex.Transaction): Promise<void> {
   `);
 }
 
+/** Makes the sync trigger keep `updatedAt` for the rest of the transaction, because copying days is no edit by a user. */
+export async function keepUpdatedAt(trx: Knex.Transaction): Promise<void> {
+  await trx.raw("SET LOCAL certificates.copying_renewal_days = 'on'");
+}
+
 /**
- * Copies one column into the other in small transactions, until no row differs. `runBackfill` cannot do this: it walks an
+ * Copies `autoRenewDays` into `renewBeforeDays` in small transactions, until no row differs. `runBackfill` cannot do this: it walks an
  * integer key, and this table has only a uuid. Running it again goes on with the rows that still differ.
  */
-export async function copyRenewalDays(knex: Knex, from: RenewalDaysColumn, to: RenewalDaysColumn): Promise<void> {
+export async function copyRenewalDays(knex: Knex): Promise<void> {
   const table = TableName.PkiApiEnrollmentConfig;
   const copyBatch = async (trx: Knex.Transaction): Promise<number> => {
     const { rows } = await trx.raw<{ rows: { id: string }[] }>(
-      `SELECT "id" FROM "${table}" WHERE "${from}" IS DISTINCT FROM "${to}" ORDER BY "id" LIMIT ${BATCH}`
+      `SELECT "id" FROM "${table}" WHERE "autoRenewDays" IS DISTINCT FROM "renewBeforeDays" ORDER BY "id" LIMIT ${BATCH}`
     );
-    await trx.raw("SET LOCAL certificates.copying_renewal_days = 'on'");
+    await keepUpdatedAt(trx);
     await trx.raw(
-      `UPDATE "${table}" SET "${to}" = "${from}" WHERE "id" = ANY (?::uuid[]) AND "${from}" IS DISTINCT FROM "${to}"`,
+      `UPDATE "${table}" SET "renewBeforeDays" = "autoRenewDays"
+       WHERE "id" = ANY (?::uuid[]) AND "autoRenewDays" IS DISTINCT FROM "renewBeforeDays"`,
       [rows.map(({ id }) => id)]
     );
     return rows.length;

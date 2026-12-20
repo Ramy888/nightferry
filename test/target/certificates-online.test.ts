@@ -145,6 +145,40 @@ describe("the auto-renewal migration on a running app", () => {
     expect(keys.map(({ validated }) => validated)).toEqual([true, true]);
   });
 
+  it("validates a foreign key that an interrupted run left NOT VALID", async () => {
+    const validated = async () =>
+      (await schema())
+        .certificates!.constraints.filter(({ definition }) => definition.includes("renewed"))
+        .map((constraint) => constraint.validated);
+    await migration.up(db);
+    const key = "certificates_renewedfromcertificateid_foreign";
+    await db.raw(`ALTER TABLE certificates DROP CONSTRAINT ${key}`);
+    await db.raw(
+      `ALTER TABLE certificates ADD CONSTRAINT ${key} FOREIGN KEY ("renewedFromCertificateId")
+       REFERENCES certificates (id) ON DELETE SET NULL NOT VALID`,
+    );
+    expect(await validated()).toContain(false);
+
+    await migration.up(db);
+
+    expect(await validated()).toEqual([true, true]);
+  });
+
+  it("gives every connection back, so a pool of one is enough", async () => {
+    const single = knex({
+      client: "pg",
+      connection: url,
+      pool: { min: 0, max: 1 },
+      acquireConnectionTimeout: 2000,
+    });
+    try {
+      await migration.up(single);
+      await migration.down(single);
+    } finally {
+      await single.destroy();
+    }
+  });
+
   it("changes nothing when it runs again after it finished", async () => {
     await migration.up(db);
     const finished = { schema: await schema(), days: await days() };
@@ -228,6 +262,20 @@ describe("the contract step", () => {
     expect(await days()).toEqual(before);
     await withClient(url, (client) => write(client, certificateWriters, 1));
     expect(await differing()).toBe(0);
+  });
+
+  it("does not give autoRenewDays back at all when its days cannot be copied", async () => {
+    await contract.up(db);
+    const before = { schema: await schema(), days: await days() };
+    await db.raw(`
+      CREATE FUNCTION refuse_update() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'refused'; END; $$ LANGUAGE plpgsql;
+      CREATE TRIGGER refuse_update BEFORE UPDATE ON ${CONFIGS} FOR EACH ROW EXECUTE FUNCTION refuse_update()
+    `);
+
+    await expect(contract.down(db)).rejects.toThrow("refused");
+
+    await db.raw("DROP FUNCTION refuse_update() CASCADE");
+    expect({ schema: await schema(), days: await days() }).toEqual(before);
   });
 });
 
