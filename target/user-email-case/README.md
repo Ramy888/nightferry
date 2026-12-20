@@ -12,8 +12,9 @@ project. They come from Infisical outside any `ee/` folder, at two commits:
 
 ## What was adapted
 
-- `migrations/20250430174352_email-case-change.ts` is upstream's word for word, apart from its imports and three
-  `@ts-expect-error` comments, which are `@ts-ignore` here: upstream's row types, which cause those errors, are not here.
+- `migrations/20250430174352_email-case-change.ts` is rewritten to run while the app writes: see below. Upstream's version is
+  in `test/judge/originals/user-email-case/`, word for word apart from its imports and three `@ts-expect-error` comments, which
+  are `@ts-ignore` there: upstream's row types, which cause those errors, are not here.
 - `writers.ts` holds the SQL Knex produces for upstream's DAL calls, not the services that make them.
 
 ## What is this project's own
@@ -33,6 +34,34 @@ the others have capitals.
 - The sign-up through an OAuth provider, which changes in the same way as the one by email.
 - The other updates of a login (devices, MFA, locks), which have the form of the two here.
 
+## What the rewrite changed
+
+The migration leaves the same index, emails and usernames as upstream's, but not in one transaction:
+
+1. It builds `users_lower_username_idx` with `CREATE INDEX CONCURRENTLY`, and a helper index on a hash of the id.
+2. It puts the emails in lower case, then the usernames that no other user has in another case, in batches of up to 1,000 that
+   each commit. A batch that waits 100 ms for a lock lets go of its rows and tries again.
+3. It drops the helper index.
+
+`runBackfill` walks a table by a bigint, and the id is a uuid. So each backfill goes through a view that has the hash as its key
+and only the users still to be changed; the view is dropped afterwards. The table `nightferry_backfill`, which holds the
+progress, stays.
+
+- Users without capitals are no longer written, so their `updatedAt` stays as it was. Upstream's version touched every user
+  who is not a ghost.
+- If someone signs up with the lower case of a username while its batch runs, the batch starts again and leaves both alone.
+- After an interruption, run it again: it goes on after the last batch and rebuilds an index that is invalid. If the process
+  itself was killed, Knex's own lock may have to be released first, with `knex migrate:unlock`.
+- `down` drops the index and forgets the progress. It cannot bring the capitals back.
+- The backfill opens connections of its own from Knex's settings. TLS options must be in the connection string (`sslmode`);
+  an `ssl` object is not passed on.
+
+With 100,000 users the judge called it safe: it took about 3.2 s, and the longest blocked write was 12 ms (median of three runs).
+
+There is no trigger that puts new addresses in lower case. The running release looks for a username as it was typed, so it would
+not find the account it just made. Capitals it adds during or after the migration may therefore remain, as with upstream's
+version, until a later backfill once that release is gone.
+
 ## What to know when judging
 
 The running release inserts an address as it was typed. It may do so after the first update has read the table, and goes on
@@ -40,7 +69,7 @@ after the migration, so upstream's version does not promise that no capitals are
 about users created before the migration, whom the seed dates before 2025. Ghosts, and usernames that differ only in case,
 must stay as they were.
 
-All of it runs in one transaction. The first update locks every user who is not a ghost until the end, and the index then needs
+All of upstream's version runs in one transaction. The first update locks every user who is not a ghost until the end, and the index then needs
 a lock on the table that waits for every write under way. A login that waits for its row meanwhile holds that up, and the
 migration holds up the login: Postgres ends such a deadlock with 40P01, for either of them.
 
