@@ -4,7 +4,7 @@ import type { Client } from "pg";
 import { ensureIndex } from "../../../src/backfill/index-state.ts";
 import { TableName } from "../../tables.ts";
 
-// The name Knex gives `t.index("folderId")`, so the schema is the one upstream's migration leaves.
+// Set here and used in the raw SQL below, not derived by Knex. Another name would change the schema this migration delivers.
 const INDEX_NAME = "secret_versions_v2_folderid_index";
 const BUILD_WAIT_MS = 10 * 60_000;
 

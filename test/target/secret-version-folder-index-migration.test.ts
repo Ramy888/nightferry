@@ -2,6 +2,7 @@ import type { Client } from "pg";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { migrateTo } from "../../target/migrate.ts";
 import { secretVersionFolderIndex as target } from "../../target/secret-version-folder-index/target.ts";
+import { idOf } from "../../target/seeding.ts";
 import { waitUntil } from "../rehearsal/support.ts";
 import { dropTargetDatabase, freshDatabase, PREFIX, rollBackTo, withClient } from "./support.ts";
 
@@ -24,9 +25,14 @@ const indexes = () =>
     return rows;
   });
 
+/** Write `n` is about secret `n + 1`, which the seed puts in folder `n + 2` as long as there are folders left. */
+const folderOfWrite = (n: number): string => idOf("folder", n + 2);
+
 async function writeAll(client: Client, n: number): Promise<void> {
   for (const { name, sql, params } of target.oldWriters) {
-    expect((await client.query(sql, params?.(n))).rowCount, name).toBe(1);
+    const { rowCount, rows } = await client.query<{ folderId: string | null }>(sql, params?.(n));
+    expect(rowCount, name).toBe(1);
+    expect(rows[0]?.folderId, `the folder ${name} stored`).toBe(folderOfWrite(n));
   }
 }
 

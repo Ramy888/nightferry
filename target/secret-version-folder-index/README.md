@@ -25,8 +25,11 @@ is done. The rewrite leaves the same index, under the same name (`secret_version
   in a transaction, so the migration exports `config = { transaction: false }`.
 - It is safe to run again after an interruption. `ensureIndex` waits for a build that still runs, keeps a finished index, and
   drops and rebuilds an invalid one.
+- The index name is written out in the migration and used in raw SQL; Knex does not derive it.
 - It sets no `lock_timeout`. The build lets writes go on while it waits for older transactions to end, and a timeout would
   only make it fail. One long transaction can therefore delay the migration, but not the app.
+
+The migration's test writes while the index is built, and checks that every write stored the folder of its secret.
 
 ## What is this project's own
 
