@@ -29,9 +29,13 @@ Upstream's version blocked `revoke-certificate` for 1085 ms (median of 3 runs) w
 - The migration runs outside Knex's transaction, as a concurrent build must. The table of settings, its foreign key and its
   trigger are created in one short transaction of their own, so they are there together or not at all.
 - That transaction waits at most 200 ms for each lock. If `projects` is busy for longer, the migration fails with `55P03` and can
-  be run again.
+  be run again. Its `SET LOCAL` covers nothing outside the transaction.
+- The index is built and dropped on a connection of its own, with its own limit of 200 ms for each lock wait, which is reset before
+  the connection goes back to the pool. The limit is on waiting, not on how long the build runs. A concurrent build or drop also
+  waits for older transactions on the table, so it is tried up to 10 times, 300 ms apart, before the migration fails with `55P03`.
+  That can leave an invalid index, which writes still maintain, until the migration is run again and rebuilds it.
 - The foreign key is not added as `NOT VALID` first: its table is new and empty, so there are no rows to check.
-- `down` drops the index concurrently, and the table of settings under the same limit.
+- `down` drops the index concurrently in the same way, then the trigger and the table of settings in one short transaction.
 
 Both releases write to `certificates` as before, so no trigger has to keep two shapes in step, and nothing is left to contract.
 
