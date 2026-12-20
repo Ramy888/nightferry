@@ -12,11 +12,25 @@ project. They come from Infisical outside any `ee/` folder, at two commits:
 
 ## What was adapted
 
-- `migrations/20240522225402_secrets-index-on-folder-id-user-id.ts` is upstream's word for word, apart from its imports.
+- `migrations/20240522225402_secrets-index-on-folder-id-user-id.ts` is rewritten to run while the app writes, as the next
+  section says. It delivers upstream's index under the same name.
 - `writers.ts` holds the SQL Knex produces for upstream's DAL calls, not the services that make them. Where a service leaves a
   column of an insert undefined, Knex writes `DEFAULT`; the writer leaves the column out, which stores the same.
 - The update has its columns in the order in which `updateSecret` picks them. The helper that picks them is not among the
   sources, so that order could not be confirmed; what is stored does not depend on it.
+
+## What changed in the migration
+
+Upstream builds the index with a plain `CREATE INDEX` inside Knex's transaction. With 1,000,000 secrets that blocked
+`update-secret` for 728 ms (median of 3 runs), over the bound of 250 ms.
+
+- The migration runs outside a transaction and builds the index with `CREATE INDEX CONCURRENTLY`, which no read or write of the
+  table waits for. It does wait itself for transactions that were already open, so a long one delays it.
+- It can run again after an interruption: `ensureIndex` keeps a finished index, waits for a build that is still running, and
+  drops and rebuilds one that a failed build left invalid.
+- Rolling back uses `DROP INDEX CONCURRENTLY IF EXISTS`, where upstream's plain drop would make reads wait too.
+
+No row, column or write changes, so both releases work before, during and after it, and no contract step is needed.
 
 ## What is this project's own
 
@@ -36,5 +50,5 @@ index holds many nulls.
 
 ## What to know when judging
 
-A plain `CREATE INDEX` lets reads go on and blocks every write to the table until the index is built. No write fails and no
+Upstream's plain `CREATE INDEX` lets reads go on and blocks every write to the table until the index is built. No write fails and no
 data changes, so what is wrong with it only shows in how long a write waits.
