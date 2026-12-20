@@ -157,6 +157,58 @@ describe("the migration of token-indexes while the app writes", () => {
     }
   });
 
+  it("gives every build and drop 30 minutes to wait, whatever the session allowed", async () => {
+    const db = knex({ client: "pg", connection: url, pool: { min: 1, max: 1 } });
+    const seen: { command: string; statement: string; lock: string }[] = [];
+    try {
+      await db.raw("SET lock_timeout = '50ms'");
+      const connection: Client = await db.client.acquireConnection();
+      const query = connection.query.bind(connection);
+      const recordTimeouts = async (sql: string, params?: unknown[]) => {
+        if (sql.includes("CONCURRENTLY")) {
+          const { rows } = await query<{ statement: string; lock: string }>(
+            "SELECT current_setting('statement_timeout') AS statement, current_setting('lock_timeout') AS lock",
+          );
+          seen.push({ command: sql.split(" ")[0]!, ...rows[0]! });
+        }
+        return query(sql, params);
+      };
+      Object.assign(connection, { query: recordTimeouts });
+      await db.client.releaseConnection(connection);
+
+      await up(db);
+      await withClient(url, (client) =>
+        client.query("UPDATE pg_index SET indisvalid = false WHERE indexrelid = 'idx_iat_identity_id'::regclass"),
+      );
+      await up(db);
+      await down(db);
+    } finally {
+      await db.destroy();
+    }
+    const limits = { statement: "30min", lock: "30min" };
+    expect(seen).toEqual(
+      ["CREATE", "CREATE", "DROP", "CREATE", "DROP", "DROP"].map((command) => ({ command, ...limits })),
+    );
+  });
+
+  it("drops the indexes although a write stays open for longer than the session's lock_timeout", async () => {
+    await migrate();
+    const db = knex({ client: "pg", connection: url, pool: { min: 1, max: 1 } });
+    try {
+      await db.raw("SET lock_timeout = '50ms'");
+      const error = await besideOpenWrite(
+        () => down(db),
+        async (client) => {
+          await client.query("SELECT pg_sleep(0.3)");
+        },
+      );
+      expect(error).toBeUndefined();
+      expect(await indexes()).toEqual([]);
+    } finally {
+      await db.destroy();
+    }
+  });
+
   it("puts the timeouts of the session back, also when it fails", async () => {
     const db = knex({ client: "pg", connection: url, pool: { min: 1, max: 1 } });
     const timeouts = async () => {

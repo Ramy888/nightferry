@@ -29,11 +29,12 @@ The migration gives the same two indexes, with the same names, and changes no da
 - It builds and drops them with `CONCURRENTLY`, outside a transaction, so logins, renewals and revocations go on meanwhile.
 - `up` builds with `ensureIndex`, not with `IF NOT EXISTS`. Run again after an interruption, it keeps a finished index, waits
   for a build that is still running, and drops and rebuilds an invalid one.
-- All its statements run on one connection, where `statement_timeout` is 30 minutes, as before, and `lock_timeout` is 5
-  minutes. Both get their old values back at the end.
+- All its statements run on one connection, where `statement_timeout` is 30 minutes, as before, and so is `lock_timeout`. A
+  shorter `lock_timeout`, also one the session came with, would cut off a build or a drop that only waits for an open
+  transaction, and leave an invalid index. Both get their old values back at the end.
 
-A concurrent build or drop waits for the transactions that were open before it. One that stays open for more than 5 minutes
-makes the migration fail without blocking a write; run it again once that transaction is over. If the process itself was
+A concurrent build or drop waits for the transactions that were open before it. One that keeps a statement waiting for 30
+minutes makes the migration fail without blocking a write; run it again once that transaction is over. If the process itself was
 killed, Knex may still hold its migration lock, which `knex migrate:unlock` clears.
 
 ## What is this project's own

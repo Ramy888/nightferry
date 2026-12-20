@@ -4,10 +4,9 @@ import type { Client } from "pg";
 import { ensureIndex } from "../../../src/backfill/index-state.ts";
 import { TableName } from "../../tables.ts";
 
+// Also the lock_timeout: a concurrent build or drop waits for older transactions, and a shorter limit would cut it off and
+// leave an invalid index. No write queues behind that wait.
 const MIGRATION_TIMEOUT = 30 * 60 * 1000; // 30 minutes
-
-// A concurrent build or drop also waits for older transactions, which this limits too. No write queues behind that wait.
-const LOCK_TIMEOUT = 5 * 60 * 1000; // 5 minutes
 
 // iat means IdentityAccessToken
 const INDEXES = [
@@ -28,7 +27,7 @@ async function withTimeouts(knex: Knex, work: (client: Client) => Promise<void>)
     const original = rows[0]!;
     try {
       await client.query(`SET statement_timeout = ${MIGRATION_TIMEOUT}`);
-      await client.query(`SET lock_timeout = ${LOCK_TIMEOUT}`);
+      await client.query(`SET lock_timeout = ${MIGRATION_TIMEOUT}`);
       await work(client);
     } finally {
       await client.query(`SET statement_timeout = '${original.statement}'`);
