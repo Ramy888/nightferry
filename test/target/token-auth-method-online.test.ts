@@ -155,6 +155,28 @@ describe("the auth method migration on a running app", () => {
     expect(constraints.filter(({ kind }) => kind === "check")).toEqual([]);
   });
 
+  it("asks for every lock of an ALTER TABLE, VALIDATE included, with a lock_timeout of 100 ms", async () => {
+    await db.raw(`
+      CREATE TABLE altered (command text, lock_timeout text);
+      CREATE FUNCTION record_alter() RETURNS event_trigger AS $$
+      BEGIN
+        INSERT INTO altered SELECT current_query(), current_setting('lock_timeout');
+      END; $$ LANGUAGE plpgsql;
+      CREATE EVENT TRIGGER record_alter ON ddl_command_start WHEN TAG IN ('ALTER TABLE') EXECUTE FUNCTION record_alter()
+    `);
+    try {
+      await migration.up(db);
+    } finally {
+      await db.raw("DROP EVENT TRIGGER record_alter");
+    }
+
+    const { rows } = await db.raw<{ rows: { command: string; lock_timeout: string }[] }>(
+      "SELECT command, lock_timeout FROM altered",
+    );
+    expect(rows.some(({ command }) => command.includes("VALIDATE CONSTRAINT"))).toBe(true);
+    expect(rows.filter(({ lock_timeout }) => lock_timeout !== "100ms")).toEqual([]);
+  });
+
   it("changes nothing when it runs again after it finished", async () => {
     await migration.up(db);
     const finished = { schema: await schema(), methods: await methods() };

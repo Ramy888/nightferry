@@ -105,8 +105,9 @@ async function requireAuthMethod(knex: Knex): Promise<void> {
         ADD CONSTRAINT "${CHECK}" CHECK ("authMethod" IS NOT NULL) NOT VALID
     `)
   );
-  // SHARE UPDATE EXCLUSIVE lets writes go on while the rows are read.
-  await knex.raw(`ALTER TABLE "${TOKENS}" VALIDATE CONSTRAINT "${CHECK}"`);
+  // SHARE UPDATE EXCLUSIVE lets writes go on while the rows are read, but a VALIDATE waiting for it would hold up the
+  // strong locks queued behind it.
+  await briefly(knex, (trx) => trx.raw(`ALTER TABLE "${TOKENS}" VALIDATE CONSTRAINT "${CHECK}"`));
   // ACCESS EXCLUSIVE again, but the valid check spares SET NOT NULL from reading the rows. The check has to be dropped in
   // a statement of its own: in one statement Postgres drops it first.
   await briefly(knex, async (trx) => {

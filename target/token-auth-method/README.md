@@ -35,7 +35,8 @@ rewrite delivers the same column, NOT NULL and auth methods in steps that each c
    check is dropped again.
 
 Every strong lock is asked for with a `lock_timeout` of 100 ms and asked for again after a pause, through `briefly` in
-`../certificates/online.ts`.
+`../certificates/online.ts`. That includes `VALIDATE CONSTRAINT`: its SHARE UPDATE EXCLUSIVE lets writes go on, but
+while it waited for a blocker it would hold up the strong locks queued behind it.
 
 Upstream deleted the tokens of identities without an auth method. The rewrite deletes nothing: if such tokens exist,
 the migration fails at VALIDATE, before NOT NULL, and a person has to decide about them.
