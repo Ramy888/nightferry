@@ -137,7 +137,8 @@ describe("event outbox migrations", () => {
     expect(names(cols)).toEqual(expect.arrayContaining([...BASE_COLUMNS, "eventId"]));
     expect(notNull(cols)).toEqual(expect.arrayContaining([...NOT_NULL, "eventId"]));
     expect(cols.eventId!.column_default).toBe("gen_random_uuid()");
-    expect(names(await indexes())).toEqual(expect.arrayContaining([...BASE_INDEXES, "event_outbox_event_id_idx"]));
+    expect(names(await indexes())).toEqual([...BASE_INDEXES, "event_outbox_event_id_idx"].sort(byCode));
+    expect(cols).toHaveProperty("idempotencyKey");
   });
 
   it("can be repeated, and records each migration once", async () => {
