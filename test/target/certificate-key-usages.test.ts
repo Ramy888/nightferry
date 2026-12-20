@@ -84,13 +84,26 @@ describe("the rewritten certificate-key-usages migration", () => {
     await query("DROP FUNCTION refuse() CASCADE");
   };
 
-  it("can be stopped before its triggers and between its batches, and goes on from there when it is run again", async () => {
+  it("gives the rows from before their usages with the columns, without writing a row", async () => {
+    const tables = ["certificate_templates", "certificates"];
+    const versions = (table: string) => query(`SELECT id, ctid::text, xmin::text, "updatedAt" FROM ${table} ORDER BY id`);
+    const before = await Promise.all(tables.map(versions));
+
+    // Stopped before its triggers, so that nothing but the new columns can have filled the rows.
     await migrateRefused(`
       CREATE FUNCTION refuse() RETURNS event_trigger AS $$ BEGIN RAISE EXCEPTION 'refused'; END; $$ LANGUAGE plpgsql;
       CREATE EVENT TRIGGER refuse_triggers ON ddl_command_end WHEN TAG IN ('CREATE TRIGGER') EXECUTE FUNCTION refuse()`);
+    expect(await Promise.all(tables.map(versions))).toEqual(before);
+    for (const table of tables) {
+      expect(await query(`SELECT DISTINCT "keyUsages", "extendedKeyUsages" FROM ${table}`), table).toEqual([DEFAULTS]);
+    }
+  });
+
+  it("fills what was written before its triggers, and goes on from where it was stopped when it is run again", async () => {
+    // Without the triggers a release can leave both columns empty, or store one and not the other.
+    await query(`UPDATE certificates SET "keyUsages" = NULL, "extendedKeyUsages" = NULL`);
+    await query(`UPDATE certificate_templates SET "keyUsages" = '{cRLSign}', "extendedKeyUsages" = NULL WHERE name = 'web-1'`);
     expect(await emptyRows("certificates")).toEqual([{ n: 2500 }]);
-    // A release may store one column and not the other while there is no trigger yet.
-    await query(`UPDATE certificate_templates SET "keyUsages" = '{cRLSign}' WHERE name = 'web-1'`);
 
     await migrateRefused(`
       CREATE FUNCTION refuse() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'refused'; END; $$ LANGUAGE plpgsql;

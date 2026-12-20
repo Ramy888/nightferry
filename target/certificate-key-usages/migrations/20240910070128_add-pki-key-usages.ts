@@ -49,10 +49,18 @@ async function withLockTimeout(knex: Knex, ...statements: string[]): Promise<voi
   }
 }
 
+/**
+ * Adds each column with its usages as the default, which Postgres gives to the rows that exist without writing them.
+ * They keep it when the default is dropped, which is in the same transaction: upstream's columns have none.
+ */
 async function addColumns(knex: Knex, table: string): Promise<void> {
-  for (const column of COLUMNS) {
+  for (const [column, value] of Object.entries(USAGES)) {
     if (await knex.schema.hasColumn(table, column)) continue;
-    await withLockTimeout(knex, knex.schema.alterTable(table, (t) => void t.specificType(column, "text[]")).toString());
+    await withLockTimeout(
+      knex,
+      knex.schema.alterTable(table, (t) => void t.specificType(column, "text[]").defaultTo(knex.raw(value))).toString(),
+      `ALTER TABLE "${table}" ALTER COLUMN "${column}" DROP DEFAULT`,
+    );
   }
 }
 
@@ -111,7 +119,7 @@ async function fillBatch(knex: Knex, table: string, page: number): Promise<numbe
 }
 
 /**
- * Fills the rows from before the trigger, which are all in the pages the table has now.
+ * Fills what was written between the columns and the trigger, which is all in the pages the table has now.
  * Not `runBackfill`, whose key must be an integer: these tables have only a uuid. Batches in the order of random uuids
  * would each touch a thousand pages, so these follow the pages. Progress needs no record: filled rows are skipped.
  */

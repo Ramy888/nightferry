@@ -41,12 +41,17 @@ The deletes of templates and certificates: the judge counts rows, and would take
 
 The migration adds the same four nullable columns and fills the rows that exist with the same values, but not in one transaction:
 
-1. Each column is added by its own `ALTER TABLE`, without a default.
+1. Each column is added in its own short transaction, with the usages as its default, and the default is dropped again before
+   the commit. Postgres gives a constant default to the rows that exist without writing them, and they keep it.
 2. A trigger on each table, `<table>_keyUsages`, calls `fill_certificate_key_usages()`, which fills either column when a write
    leaves it empty: `keyUsages` with `digitalSignature` and `keyEncipherment`, `extendedKeyUsages` with an empty list. What a
    release does store is kept.
-3. The rows from before are filled at most 1,000 to a transaction. The batches follow the pages of the table, not the random
-   ids, so each touches few pages, and after each the migration rests for as long as the batch took.
+3. Rows that are still empty, because they were written between the first two steps, are filled at most 1,000 to a transaction.
+   The batches follow the pages of the table, not the random ids, so each touches few pages, and after each the migration rests
+   for as long as the batch took.
+
+An earlier version added the columns empty and filled every row in batches. Certificates were still held up for 279 ms in the
+rehearsal, with no lock to explain it, so now the rows from before are not rewritten at all.
 
 Every statement that waits for a lock on the tables gives up after 50 ms and is tried again after a pause, so writes never
 queue behind it for long.
@@ -56,7 +61,8 @@ When it is interrupted, run it again: it skips the columns that exist and the ro
 Four things to know:
 
 - It does not use `runBackfill` from `src/backfill/backfill.ts`, which needs an integer key. These tables have only a uuid.
-- The batches set the `updatedAt` of the rows from before to the time of the migration, as upstream's updates do.
+- The rows from before keep their `updatedAt`. Upstream's updates set it to the time of the migration; here only the few rows
+  that the batches fill get a new one.
 - Upstream leaves the usages of a certificate that the running release issues after the migration empty. Here the trigger fills
   them, so an empty value no longer tells that nothing was stored.
 - The triggers stay. The next release still creates templates without `extendedKeyUsages`, so they can go only once every release
