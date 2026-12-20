@@ -54,7 +54,7 @@ npm run night -- --night d21 --targets certificates,event-outbox
 | `--targets` | One or more of [the twenty](#the-twenty-migrations), separated by commas |
 | `--merge` | Merge what passed. Off by default: the pull request then waits for you |
 | `--base <ref>` | Where the branches start; `origin/main` by default |
-| `--rows N` | Rows to seed each copy with, at least 1000; 1,000,000 by default, 100,000 for `certificate-policy-rename` |
+| `--rows N` | Rows to seed each copy with, at least 1000; 1,000,000 by default, 100,000 for `certificate-policy-rename` and `user-email-case` |
 
 These go in the environment or in `.env`, which git ignores:
 

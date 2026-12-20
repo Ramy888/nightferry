@@ -1,4 +1,4 @@
-import { DEFAULT_ROWS, type Target } from "../../src/judge/target.ts";
+import type { Target } from "../../src/judge/target.ts";
 import { noInvalidIndex, seededRowsRemain } from "../agree.ts";
 import { idSql } from "../seeding.ts";
 import { TableName } from "../tables.ts";
@@ -14,7 +14,8 @@ export const userEmailCase: Target = {
   before: "20250430000000_base",
   migration: "20250430174352_email-case-change",
   seed,
-  rows: DEFAULT_ROWS,
+  // With a million users upstream's last update does not finish within the judge's five minutes: see the README.
+  rows: 100_000,
   oldWriters,
   newWriters,
   agree: [

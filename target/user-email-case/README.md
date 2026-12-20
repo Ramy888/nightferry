@@ -44,6 +44,12 @@ All of it runs in one transaction. The first update locks every user who is not 
 a lock on the table that waits for every write under way. A login that waits for its row meanwhile holds that up, and the
 migration holds up the login: Postgres ends such a deadlock with 40P01, for either of them.
 
+The seed has 100,000 users instead of a million. With a million, upstream's last update was still running after five minutes,
+even without writers: its `NOT IN` compares every username that has capitals with a list of about 20,000 duplicates, because
+Postgres plans a materialised subplan, not a hashed one, with the default `work_mem` of 4 MB. That left no finished schema to
+hand to a rewrite. With 100,000 the migration completes in under two seconds and still blocks a write for about 1.2 s (median
+of three runs on the same machine).
+
 The judge sends writes, not reads. The running release looks for a username exactly as typed, so once the names are in lower
 case it no longer finds a user who types capitals. Neither upstream's version nor a rewrite of the migration alone can help
 that. A trigger that lowers what the running release inserts would be a lost write to the judge.
