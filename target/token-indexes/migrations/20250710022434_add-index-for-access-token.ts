@@ -1,46 +1,61 @@
 import type { Knex } from "knex";
+import type { Client } from "pg";
 
+import { ensureIndex } from "../../../src/backfill/index-state.ts";
 import { TableName } from "../../tables.ts";
 
 const MIGRATION_TIMEOUT = 30 * 60 * 1000; // 30 minutes
 
-export async function up(knex: Knex): Promise<void> {
-  const result = await knex.raw("SHOW statement_timeout");
-  const originalTimeout = result.rows[0].statement_timeout;
+// A concurrent build or drop also waits for older transactions, which this limits too. No write queues behind that wait.
+const LOCK_TIMEOUT = 5 * 60 * 1000; // 5 minutes
 
+// iat means IdentityAccessToken
+const INDEXES = [
+  { name: "idx_iat_identity_id", column: "identityId" },
+  { name: "idx_iat_ua_client_secret_id", column: "identityUAClientSecretId" },
+];
+
+// CONCURRENTLY is not allowed inside a transaction.
+export const config = { transaction: false };
+
+/** Runs `work` on one connection, because the timeouts belong to the session and Knex's pool may switch between queries. */
+async function withTimeouts(knex: Knex, work: (client: Client) => Promise<void>): Promise<void> {
+  const client: Client = await knex.client.acquireConnection();
   try {
-    await knex.raw(`SET statement_timeout = ${MIGRATION_TIMEOUT}`);
-
-    // iat means IdentityAccessToken
-    await knex.raw(`
-          CREATE INDEX IF NOT EXISTS idx_iat_identity_id 
-          ON ${TableName.IdentityAccessToken} ("identityId")
-        `);
-
-    await knex.raw(`
-          CREATE INDEX IF NOT EXISTS idx_iat_ua_client_secret_id 
-          ON ${TableName.IdentityAccessToken} ("identityUAClientSecretId")
-        `);
+    const { rows } = await client.query<{ statement: string; lock: string }>(
+      "SELECT current_setting('statement_timeout') AS statement, current_setting('lock_timeout') AS lock",
+    );
+    const original = rows[0]!;
+    try {
+      await client.query(`SET statement_timeout = ${MIGRATION_TIMEOUT}`);
+      await client.query(`SET lock_timeout = ${LOCK_TIMEOUT}`);
+      await work(client);
+    } finally {
+      await client.query(`SET statement_timeout = '${original.statement}'`);
+      await client.query(`SET lock_timeout = '${original.lock}'`);
+    }
   } finally {
-    await knex.raw(`SET statement_timeout = '${originalTimeout}'`);
+    await knex.client.releaseConnection(client);
   }
 }
 
+export async function up(knex: Knex): Promise<void> {
+  await withTimeouts(knex, async (client) => {
+    for (const { name, column } of INDEXES) {
+      await ensureIndex({
+        client,
+        name,
+        createSql: `CREATE INDEX CONCURRENTLY ${name} ON ${TableName.IdentityAccessToken} ("${column}")`,
+        waitMs: MIGRATION_TIMEOUT,
+      });
+    }
+  });
+}
+
 export async function down(knex: Knex): Promise<void> {
-  const result = await knex.raw("SHOW statement_timeout");
-  const originalTimeout = result.rows[0].statement_timeout;
-
-  try {
-    await knex.raw(`SET statement_timeout = ${MIGRATION_TIMEOUT}`);
-
-    await knex.raw(`
-          DROP INDEX IF EXISTS idx_iat_identity_id
-        `);
-
-    await knex.raw(`
-          DROP INDEX IF EXISTS idx_iat_ua_client_secret_id
-        `);
-  } finally {
-    await knex.raw(`SET statement_timeout = '${originalTimeout}'`);
-  }
+  await withTimeouts(knex, async (client) => {
+    for (const { name } of INDEXES) {
+      await client.query(`DROP INDEX CONCURRENTLY IF EXISTS ${name}`);
+    }
+  });
 }
