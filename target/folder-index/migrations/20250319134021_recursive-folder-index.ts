@@ -6,7 +6,7 @@ import { TableName } from "../../secret-tables.ts";
 // CREATE and DROP INDEX CONCURRENTLY cannot run inside a transaction.
 export const config = { transaction: false };
 
-// The name Knex gave the index in the original migration, so that the schema stays the same.
+// The default name Knex gives an index on these columns, so that the schema is the same as with `t.index()`.
 const INDEX_NAME = "secret_folders_parentid_name_index";
 
 const BUILD_WAIT_MS = 60_000;
@@ -15,16 +15,25 @@ const BUILD_WAIT_MS = 60_000;
 async function withLockTimeout(knex: Knex, work: (client: Client) => Promise<unknown>): Promise<void> {
   const client: Client = await knex.client.acquireConnection();
   try {
-    // Both statements wait for open transactions without blocking a write, so they may wait longer than a write may.
-    await client.query("SET lock_timeout = '30s'");
+    // Both statements wait for open transactions that use the table. Past this limit they fail, and can be run again.
+    await client.query("SET lock_timeout = '2s'");
     await work(client);
-    await client.query("RESET lock_timeout");
   } finally {
+    // This fails only on a lost connection, and must not hide the error that lost it.
+    await client.query("RESET lock_timeout").catch(() => undefined);
     await knex.client.releaseConnection(client);
   }
 }
 
+async function hasIndexedColumns(knex: Knex): Promise<boolean> {
+  return (
+    (await knex.schema.hasColumn(TableName.SecretFolder, "parentId")) &&
+    (await knex.schema.hasColumn(TableName.SecretFolder, "name"))
+  );
+}
+
 export async function up(knex: Knex): Promise<void> {
+  if (!(await hasIndexedColumns(knex))) return;
   await withLockTimeout(knex, (client) =>
     ensureIndex({
       client,
@@ -36,5 +45,8 @@ export async function up(knex: Knex): Promise<void> {
 }
 
 export async function down(knex: Knex): Promise<void> {
+  if (!(await hasIndexedColumns(knex))) return;
+  const index = await knex("pg_indexes").where({ tablename: TableName.SecretFolder, indexname: INDEX_NAME }).first();
+  if (index === undefined) return;
   await withLockTimeout(knex, (client) => client.query(`DROP INDEX CONCURRENTLY IF EXISTS "${INDEX_NAME}"`));
 }

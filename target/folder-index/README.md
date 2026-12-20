@@ -24,9 +24,8 @@ rewrite leaves the same index, with the same name and columns, and differs in ho
   created and updated meanwhile. Neither can run in a transaction, so the migration exports `config = { transaction: false }`.
 - It can be run again after an interruption. `ensureIndex` keeps a valid index, waits for a build that is still running, and
   rebuilds an invalid index that a failed build left. Undoing it twice is safe too.
-- Both statements wait for open transactions that use the table, which blocks no write. A `lock_timeout` of 30 s ends each such
-  wait; run the migration again after that.
-- It no longer skips the index when `parentId` or `name` is missing, but fails. The base always has both.
+- Both statements wait for open transactions that use the table. A `lock_timeout` of 2 s ends each such wait, and the migration
+  then fails; run it again once the long transaction is over. The connection gets its own `lock_timeout` back either way.
 
 ## What is this project's own
 

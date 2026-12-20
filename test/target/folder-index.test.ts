@@ -136,6 +136,33 @@ describe("the folder index while the app writes", () => {
     expect(await indexes()).toEqual([]);
   });
 
+  it.each([
+    { name: "build", prepare: async () => {}, change: up, expected: [INDEX] },
+    { name: "drop", prepare: up, change: down, expected: [] },
+  ])("gives up the $name on a long transaction and can be run again", ({ prepare, change, expected }) =>
+    withKnex(async (db) => {
+      await prepare(db);
+      await withClient(url, async (writer) => {
+        await writer.query("BEGIN");
+        await writer.query("LOCK TABLE secret_folders IN ROW EXCLUSIVE MODE");
+        await expect(change(db)).rejects.toThrow("lock timeout");
+        await writer.query("COMMIT");
+      });
+      expect((await db.raw("SHOW lock_timeout")).rows).toEqual([{ lock_timeout: "0" }]);
+      await change(db);
+      expect(await indexes()).toEqual(expected);
+    }),
+  );
+
+  it.each(["parentId", "name"])("does nothing in either direction without the column %s", (column) =>
+    withKnex(async (db) => {
+      await db.schema.alterTable("secret_folders", (t) => t.renameColumn(column, "other"));
+      await up(db);
+      await down(db);
+      expect(await indexes()).toEqual([]);
+    }),
+  );
+
   it("can be repeated in both directions and leaves the connection's lock_timeout as it was", () =>
     withKnex(async (db) => {
       for (const [change, expected] of [[up, [INDEX]], [down, []]] as const) {
