@@ -15,8 +15,9 @@ The migration was changed before it was released: its first version, at `c3e2973
 
 ## What was adapted
 
-- `migrations/20260112182952_rename-certificate-template-to-certificate-policy.ts` is upstream's word for word, apart from its
-  imports.
+- `migrations/20260112182952_rename-certificate-template-to-certificate-policy.ts` keeps upstream's name and result, but is
+  rewritten to run while the app writes; see "What changed in the migration". Upstream's own text is in
+  `test/judge/originals/certificate-policy-rename/`.
 - `writers.ts` holds the SQL Knex produces for upstream's DAL calls, not the services that make them.
 - `updateTemplateV2` and `updateProfile` store whatever fields the caller changed. `update-policy` changes two, and
   `update-profile` the description and the template, which the service checks and stores like any other field.
@@ -37,9 +38,31 @@ The seed has 100,000 templates instead of a million certificates, because people
 
 The deletes of templates and profiles: the judge counts rows, and would take them for lost ones.
 
+## What changed in the migration
+
+Nothing is renamed or dropped. The new table and column stand beside the old ones, and triggers keep both equal:
+
+1. `pki_certificate_policies` is created like the templates, with its own foreign key to the projects.
+2. Triggers on both tables repeat every insert, update and delete in the other one (`sync.ts`). Updates and deletes take turns
+   through an advisory lock, held until the transaction ends, because two releases that change the same row would deadlock.
+   So these writes to templates and policies run one at a time while both tables exist. The key columns of the other row are
+   written only when they change, because naming them locks the row against the foreign key checks of a new profile. Renaming a
+   policy does change one: at the same moment as a new profile for that policy, it can still end in a deadlock (40P01).
+3. `certificatePolicyId` is added to the profiles, with a trigger that keeps it equal to `certificateTemplateId`. A write that
+   changes both to different values stores the template's.
+4. `runBackfill` copies the templates, then fills the profiles, in batches of 500. It needs a whole number to go by and these
+   rows have a uuid, so `certificate_policies_to_copy` and `certificate_profiles_to_fill` number them. `updatedAt` stays as it was.
+5. The foreign key and NOT NULL are added without reading the rows under a strong lock: NOT VALID first, then VALIDATE.
+
+Every step commits on its own and can be repeated after an interruption. A statement that needs a strong lock waits for it for
+100 ms at most and then tries again (`online.ts`). `down` removes only what `up` added.
+
+`contract/20260201000000_drop-certificate-template-names.ts` drops the old table and column, the triggers and the two lists.
+Nothing runs it: a person signs it and runs it once the old release is gone.
+
 ## What to know when judging
 
-The renames take no time, but from then on every write of the running release to the old names fails: 42P01 for the table,
+This is about upstream's migration. The renames take no time, but from then on every write of the running release to the old names fails: 42P01 for the table,
 42703 for the column. The judge also reports the old table and column as destroyed.
 
 Both renames run in one transaction, the table of templates first. A profile being created holds a lock on the profiles while
