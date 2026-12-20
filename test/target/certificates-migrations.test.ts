@@ -233,10 +233,10 @@ describe("certificates migrations", () => {
     }
   });
 
-  it("the migrations after the base give the API enrollment configs renewBeforeDays", async () => {
+  it("the migrations after the base give the API enrollment configs renewBeforeDays beside autoRenewDays", async () => {
     const cols = await columns("pki_api_enrollment_configs");
 
-    expect(names(cols)).toEqual(expect.arrayContaining(["autoRenew", "createdAt", "id", "renewBeforeDays", "updatedAt"]));
+    expect(names(cols)).toEqual(["autoRenew", "autoRenewDays", "createdAt", "id", "renewBeforeDays", "updatedAt"]);
     expect(cols.renewBeforeDays!.is_nullable).toBe("YES");
   });
 

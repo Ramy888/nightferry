@@ -5,8 +5,9 @@ import { migrateTo } from "../../target/certificates/migrate.ts";
 import { seed } from "../../target/certificates/seed.ts";
 import { apiEnrollmentConfigDALFactory } from "../../target/certificates/src/api-enrollment-config-dal.ts";
 import { certificateDALFactory } from "../../target/certificates/src/certificate-dal.ts";
+import { createApiConfig, updateApiConfig } from "../../target/certificates/src/certificate-profile-service.ts";
 import { dbClient } from "../../target/certificates/src/support.ts";
-import { certificateWriters } from "../../target/certificates/writers.ts";
+import { certificateWriters, nextCertificateWriters } from "../../target/certificates/writers.ts";
 import { CERT_MIGRATIONS, dropTargetDatabase, freshDatabase, withClient } from "./support.ts";
 
 const DATABASE = "nf_test_cert_writers";
@@ -27,10 +28,10 @@ const writer = (name: string) => {
 };
 
 // Runs each writer once on its own connection and returns the rows it touched, or the SQLSTATE it failed with.
-const runOnce = (attempt: number) =>
+const runOnce = (attempt: number, writers = certificateWriters) =>
   withClient(url, async (c) => {
     const outcome: Record<string, number | string> = {};
-    for (const { name, sql, params } of certificateWriters) {
+    for (const { name, sql, params } of writers) {
       try {
         // eslint-disable-next-line no-await-in-loop -- one writer after another
         outcome[name] = (await c.query(sql, params?.(attempt))).rowCount ?? 0;
@@ -133,8 +134,10 @@ describe("certificate writers", () => {
         { id: revoked[3] as string },
         { status: "revoked", revokedAt: new Date(), revocationReason: 0 },
       );
-      const created = await configs.create({ autoRenew: true, autoRenewDays: 30 });
-      await configs.updateById(created!.id, { autoRenew: true, autoRenewDays: 30 });
+      // The running release's column, which the next release's types no longer have.
+      const running = { autoRenew: true, autoRenewDays: 30 };
+      const created = await configs.create(running);
+      await configs.updateById(created!.id, running);
 
       expect(sent).toEqual(certificateWriters.map((w) => w.sql));
     } finally {
@@ -142,10 +145,36 @@ describe("certificate writers", () => {
     }
   });
 
-  // What becomes of the config writes is for the judge to say: upstream's rename breaks them, a safe rewrite does not.
-  it("still issue and revoke after the last migration", async () => {
+  it("all succeed after the last migration, and so do the next release's", async () => {
     await migrateTo(url, "latest");
 
-    expect(await runOnce(3)).toMatchObject({ "issue-certificate": 1, "revoke-certificate": 1 });
+    expect(await runOnce(3)).toEqual({
+      "issue-certificate": 1,
+      "revoke-certificate": 1,
+      "create-api-config": 1,
+      "update-api-config": 1,
+    });
+    expect(await runOnce(4, nextCertificateWriters)).toEqual({
+      "issue-certificate": 1,
+      "set-certificate-renewal": 1,
+      "revoke-certificate": 1,
+      "create-api-config": 1,
+      "update-api-config": 1,
+    });
+  });
+
+  it("of the next release send the SQL Knex generates from the config functions", async () => {
+    const db = knex({ client: "pg", connection: url });
+    const sent: string[] = [];
+    db.on("query", (query: { sql: string }) => sent.push(query.sql));
+    try {
+      const configs = apiEnrollmentConfigDALFactory(dbClient(db));
+      const apiConfigId = await createApiConfig(configs, { autoRenew: true, renewBeforeDays: 20 });
+      await updateApiConfig(configs, { apiConfigId }, { autoRenew: true, renewBeforeDays: 10 });
+
+      expect(sent).toEqual(nextCertificateWriters.filter((w) => w.name.endsWith("-api-config")).map((w) => w.sql));
+    } finally {
+      await db.destroy();
+    }
   });
 });
