@@ -13,7 +13,8 @@ Infisical outside any `ee/` folder, at two commits:
 
 ## What was adapted
 
-Behaviour, names, SQL and comments are upstream's. Only what it takes to run here changed:
+Behaviour, names, SQL and comments are upstream's. Only what it takes to run here changed, and one
+spelling that SonarQube asks for:
 
 - Imports point at local files with their `.ts` extension, and type-only imports use `import type`.
 - Enums became `as const` objects with a type of the same name.
@@ -23,6 +24,8 @@ Behaviour, names, SQL and comments are upstream's. Only what it takes to run her
 - `src/knex.ts` keeps only the operations of `ormify` that the DALs use, and `buildFindFilter` without `$complex`.
 - `src/api-enrollment-config-dal.ts` leaves out `findProfilesForAutoRenewal`: it selects `autoRenewDays` from the
   certificate profile table, which has no such column, so it cannot run.
+- `src/api-enrollment-config-dal.ts` and `src/certificate-dal.ts` call `Number.parseInt` where upstream calls the global
+  `parseInt`, which is the same function.
 - `src/certificate-profile-dal.ts` has only `findById` and `findByIdWithConfigs`, reduced to the certificate authority
   and API config joins.
 - `src/certificate-profile-service.ts` has only what turns a profile's `apiConfig` into the DAL calls of
