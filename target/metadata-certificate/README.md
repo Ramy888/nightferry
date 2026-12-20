@@ -64,4 +64,5 @@ wherever it stopped: it skips what is there and rebuilds an index whose build fa
 long transaction, writes queue behind it, for up to those 2 s. Run it when no long transaction is open.
 
 `down` drops the indexes `CONCURRENTLY` and then the three columns, which loses which certificate or request an entry belonged to.
+Postgres drops each foreign key along with its columns, so `down` does not name them.
 Roll the app back first, as the next release writes to these columns.

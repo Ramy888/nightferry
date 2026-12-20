@@ -17,7 +17,8 @@ interface Link {
   index: string;
 }
 
-// The foreign keys have the names Knex gave them, the second cut to the 63 bytes Postgres keeps, so `dropForeign` finds them.
+// The foreign keys keep the names the original migration gave them: what Knex generates, as Postgres stores it in 63 bytes.
+// `up` finds a constraint by this name when it runs again. `down` needs no name: dropping a column drops its foreign key too.
 const LINKS: Link[] = [
   {
     columns: [{ name: "certificateId", type: "uuid" }],

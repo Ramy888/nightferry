@@ -82,8 +82,19 @@ async function send(client: Client, writers: WriteStatement[]): Promise<void> {
 
 const schemaOf = (url: string): Promise<Schema> => withClient(url, readSchema);
 
+async function foreignKeysOf(url: string): Promise<string[]> {
+  const { rows } = await withClient(url, (client) =>
+    client.query<{ name: string }>(
+      `SELECT conname AS name FROM pg_constraint
+       WHERE conrelid = 'resource_metadata'::regclass AND contype = 'f' ORDER BY conname COLLATE "C"`,
+    ),
+  );
+  return rows.map(({ name }) => name);
+}
+
 describe("the rewrite of metadata-certificate", () => {
   let original: Schema;
+  let originalForeignKeys: string[];
 
   /** A seeded base on which `statements` have run. */
   async function baseWith(statements: string[] = []): Promise<{ url: string; base: Schema }> {
@@ -108,6 +119,7 @@ describe("the rewrite of metadata-certificate", () => {
     const url = await freshDatabase(ORIGINAL);
     await migrateTo(url, ORIGINALS, "latest");
     original = await schemaOf(url);
+    originalForeignKeys = await foreignKeysOf(url);
   });
 
   afterAll(async () => {
@@ -164,6 +176,17 @@ describe("the rewrite of metadata-certificate", () => {
       await db.destroy();
     }
     await expectDelivered(url, base);
+  });
+
+  it("names the foreign keys as the original does, and drops them with their columns", async () => {
+    const { url } = await baseWith();
+    const baseForeignKeys = await foreignKeysOf(url);
+    await migrateTo(url, migrations, "latest");
+    const delivered = await foreignKeysOf(url);
+    expect(delivered).toEqual(originalForeignKeys);
+    expect(delivered).toEqual(expect.arrayContaining(["resource_metadata_certificateid_foreign", REQUEST_KEY]));
+    await rollBackTo(url, migrations, before);
+    expect(await foreignKeysOf(url)).toEqual(baseForeignKeys);
   });
 
   it.each([
