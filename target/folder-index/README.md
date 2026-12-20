@@ -12,22 +12,8 @@ project. They come from Infisical outside any `ee/` folder, at two commits:
 
 ## What was adapted
 
-- `migrations/20250319134021_recursive-folder-index.ts` is rewritten to run while the app writes; see below.
+- `migrations/20250319134021_recursive-folder-index.ts` is upstream's word for word, apart from its imports.
 - `writers.ts` holds the SQL Knex produces for upstream's DAL calls, not the services that make them.
-
-## What the rewrite changed
-
-Upstream's migration built the index with a plain `CREATE INDEX` in a transaction, and writes waited until it was done. The
-rewrite makes the same index, with the same name (`secret_folders_parentid_name_index`), columns and order:
-
-- `up` builds it with `CREATE INDEX CONCURRENTLY` and `down` drops it with `DROP INDEX CONCURRENTLY`. Writes go on during both.
-- The migration runs outside a transaction, because Postgres refuses both statements inside one.
-- It can run again after an interruption. It keeps a finished index, waits up to ten minutes for a build that is still running,
-  and drops and rebuilds an invalid index that a failed build left behind.
-- Both statements wait for transactions that were open when they started, so a long one delays the migration, but not the app.
-- If the process is killed, Knex's own migration lock can stay behind. `knex migrate:unlock` frees it before the next run.
-
-No table, column or row changes, so both releases work before, during and after it, and there is no contract step.
 
 ## What is this project's own
 
@@ -46,5 +32,5 @@ table of environments holds only the id, which is all the foreign key uses.
 
 ## What to know when judging
 
-A plain `CREATE INDEX`, as in upstream's migration, lets reads go on and blocks every write to the table until the index is built. No write fails and no
+A plain `CREATE INDEX` lets reads go on and blocks every write to the table until the index is built. No write fails and no
 data changes, so what is wrong with it only shows in how long a write waits.
