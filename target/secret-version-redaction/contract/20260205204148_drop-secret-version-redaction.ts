@@ -22,7 +22,8 @@ export async function up(knex: Knex): Promise<void> {
   );
 }
 
-// Restores the columns, the index and the foreign keys through migration.up, but not the redactions: they are gone.
+// Restores the columns, the parentVersionId index and both foreign keys by calling migration.up; only the redacted data
+// itself is gone.
 export async function down(knex: Knex): Promise<void> {
   await migration.up(knex);
 }
