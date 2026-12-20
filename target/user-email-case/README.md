@@ -38,10 +38,13 @@ the others have capitals.
 
 The migration leaves the same index, emails and usernames as upstream's, but not in one transaction:
 
-1. It builds `users_lower_username_idx` with `CREATE INDEX CONCURRENTLY`, and a helper index on a hash of the id.
-2. It puts the emails in lower case, then the usernames that no other user has in another case, in batches of up to 1,000 that
-   each commit. A batch that waits 100 ms for a lock lets go of its rows and tries again.
-3. It drops the helper index.
+1. It builds two indexes with `CREATE INDEX CONCURRENTLY`, which lets writes go on: `users_lower_username_idx`, which stays,
+   and the helper `users_email_case_backfill_key_idx`. The helper is on a hash of the id, not on an email or a username: the
+   backfills of both columns use it to find their next batch.
+2. It puts the emails in lower case, then the usernames that no other user has in another case, in batches of up to 2,000 that
+   each commit. A batch that waits 100 ms for a lock lets go of its rows and tries again, long before Postgres looks for a
+   deadlock (after 1 s by default).
+3. It drops the helper index, also with `CONCURRENTLY`.
 
 `runBackfill` walks a table by a bigint, and the id is a uuid. So each backfill goes through a view that has the hash as its key
 and only the users still to be changed; the view is dropped afterwards. The table `nightferry_backfill`, which holds the
@@ -50,13 +53,18 @@ progress, stays.
 - Users without capitals are no longer written, so their `updatedAt` stays as it was. Upstream's version touched every user
   who is not a ghost.
 - If someone signs up with the lower case of a username while its batch runs, the batch starts again and leaves both alone.
-- After an interruption, run it again: it goes on after the last batch and rebuilds an index that is invalid. If the process
-  itself was killed, Knex's own lock may have to be released first, with `knex migrate:unlock`.
-- `down` drops the index and forgets the progress. It cannot bring the capitals back.
+- It cannot run in one transaction, because of `CONCURRENTLY`, so a run that fails is not undone. It leaves some users in lower
+  case and others not yet, and perhaps the helper index and a view. The app can work with that, and the next run finishes it:
+  each batch commits together with its progress, so that run goes on after the last batch, rebuilds an index that is invalid,
+  and drops the helper index and the view. If the process itself was killed, Knex's own lock may have to be released first,
+  with `knex migrate:unlock`.
+- `down` drops both indexes and the views if they are there, so it is safe after part of a run too, and forgets the progress.
+  It changes no user: which letters were capitals is not recorded.
 - The backfill opens connections of its own from Knex's settings. TLS options must be in the connection string (`sslmode`);
   an `ssl` object is not passed on.
 
-With 100,000 users the judge called it safe: it took about 3.2 s, and the longest blocked write was 12 ms (median of three runs).
+With 100,000 users and batches of 1,000 the judge called it safe: it took about 3.2 s, and the longest blocked write was 12 ms
+(median of three runs). It has not been measured again with batches of 2,000.
 
 There is no trigger that puts new addresses in lower case. The running release looks for a username as it was typed, so it would
 not find the account it just made. Capitals it adds during or after the migration may therefore remain, as with upstream's

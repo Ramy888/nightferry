@@ -6,9 +6,11 @@ import { ensureIndex } from "../../../src/backfill/index-state.ts";
 import { close, connect, databaseUrl, errorCode } from "../../../src/rehearsal/db.ts";
 import { TableName } from "../../tables.ts";
 
+// An index cannot be built CONCURRENTLY in a transaction, so nothing undoes a run that fails. Every step can be repeated
+// instead: each batch commits together with its progress, and the next run goes on from there and drops what is left over.
 export const config = { transaction: false };
 
-const BATCH_SIZE = 1000;
+const BATCH_SIZE = 2000;
 const PAUSE_MS = 20;
 // A batch that waits for one row keeps the rows it already has from the app, so it gives up soon and tries again.
 const BATCH_LOCK_TIMEOUT_MS = 100;
@@ -18,7 +20,8 @@ const UNIQUE_VIOLATION = "23505";
 const UNIQUE_ATTEMPTS = 5;
 
 const USERNAME_INDEX = `${TableName.Users}_lower_username_idx`;
-const KEY_INDEX = `${TableName.Users}_email_case_key_idx`;
+/** Only there while the backfills of both columns walk the users by `KEY`. */
+const BACKFILL_KEY_INDEX = `${TableName.Users}_email_case_backfill_key_idx`;
 
 // `runBackfill` walks a bigint and the id is a uuid. Two ids with the same hash fall into the same batch.
 // Indexes are written as Postgres prints them, or `ensureIndex` would not recognise its own on the next run.
@@ -104,13 +107,13 @@ export async function up(knex: Knex): Promise<void> {
   const hasEmail = await knex.schema.hasColumn(TableName.Users, "email");
   const hasUsername = await knex.schema.hasColumn(TableName.Users, "username");
   await withConnection(knex, async (client, url) => {
-    await indexUsers(client, KEY_INDEX, KEY);
+    await indexUsers(client, BACKFILL_KEY_INDEX, KEY);
     if (hasUsername) await indexUsers(client, USERNAME_INDEX, "lower((username)::text)");
     // Without statistics on the new expressions Postgres may read the whole table for every batch.
     await client.query(`ANALYZE "${TableName.Users}"`);
     if (hasEmail) await toLowerCase(client, url, EMAIL);
     if (hasUsername) await toLowerCase(client, url, USERNAME);
-    await dropIndex(client, KEY_INDEX);
+    await dropIndex(client, BACKFILL_KEY_INDEX);
   });
 }
 
@@ -123,7 +126,7 @@ export async function down(knex: Knex): Promise<void> {
       // Or the next `up` would take the backfill for finished.
       if (hasProgress) await client.query("DELETE FROM nightferry_backfill WHERE id = $1", [id]);
     }
-    await dropIndex(client, KEY_INDEX);
+    await dropIndex(client, BACKFILL_KEY_INDEX);
     await dropIndex(client, USERNAME_INDEX);
   });
 }
