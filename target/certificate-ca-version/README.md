@@ -19,10 +19,38 @@ certificate.
 
 ## What was adapted
 
-- `migrations/20240802181855_ca-cert-version.ts` is upstream's word for word, apart from its imports.
+- The migration is rewritten so that it can run while the app writes; see below. Upstream's own, word for word apart from its
+  imports, is kept in `test/judge/originals/certificate-ca-version/`.
 - `writers.ts` holds the SQL Knex produces for upstream's DAL calls, not the services that make them.
 - `renewCaCert` makes the certificate it has just created the active one. A writer does not know that id, so
   `activate-authority-certificate` names the authority's seeded certificate.
+
+## The rewrite
+
+Upstream's migration did everything in one transaction. It is now six, and each can run again after it was interrupted:
+
+| Migration | What it does |
+| --- | --- |
+| `20240802181855_ca-cert-version` | Adds the four columns, empty, each in a transaction of its own |
+| `20240802181856_ca-cert-version-triggers` | Fills the columns of every row the running release adds |
+| `20240802181857_ca-cert-version-backfill` | Fills the rows from before, 1000 in a transaction |
+| `20240802181858_ca-cert-version-many-per-authority` | Indexes `caId` anew, then drops the two unique constraints |
+| `20240802181859_ca-cert-version-not-null` | Makes `version`, `caSecretId` and `caCertId` required, by way of a validated check |
+| `20240802181900_ca-cert-version-foreign-keys` | Adds the three foreign keys as NOT VALID, then validates them |
+
+`online.ts` holds what they share. A statement that takes a strong lock waits 50 ms for it at most, and is then tried again, so
+that the writers queued behind it go on.
+
+- `activeCaCertId` stays nullable, as upstream has it: an authority that waits for its certificate has none.
+- A certificate the running release issues names the active certificate of its authority, or the latest one if none is active.
+- `runBackfill` needs a key that is a bigint, and the ids are uuids. The backfill therefore goes through a view with a hash of the
+  id, and an index on that hash. It drops both when it is done.
+- For a new root authority the running release stores the certificate before its key. An empty key stands in for it until the real
+  one arrives in the same transaction, and is then deleted. One that stays behind belongs to an authority that never got a key.
+- `down` refuses to bring the unique constraints back once an authority has a second certificate or key.
+
+`contract/20240802181901_ca-cert-version-drop-triggers.ts` drops the triggers. Nothing runs it: a person does, when no server of the
+old release is left.
 
 ## What is this project's own
 
@@ -45,6 +73,8 @@ up, and then fail with 23505.
 
 ## What to know when judging
 
+This is what upstream's migration does, and what the rewrite is there to avoid.
+
 After the migration the running release can neither issue a certificate nor import one for an authority: both lack a column that
 is NOT NULL by then, and fail with 23502.
 
@@ -56,4 +86,8 @@ unique constraint on `caId`, and with it the only index for that lookup.
 
 A rewrite can fill `caCertId` and `caSecretId` with triggers, because an authority has its key before its certificate is imported.
 **This is not true for a new root authority**: there the running release stores the certificate first and the key after it, in
-one transaction (`createCa`). The next release turned the two around. No single write can show this, so the judge does not see it.
+one transaction (`createCa`). The next release turned the two around. No single write can show this, so the judge does not see it;
+`test/target/certificate-ca-version-steps.test.ts` does.
+
+The running release looks for the certificate of an authority by `caId` alone. Once the next release has renewed one, it may find
+either version, and no migration can change that. Renew no authority before the running release is gone.
