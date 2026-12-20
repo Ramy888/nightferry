@@ -3,7 +3,7 @@ import type { Client } from "pg";
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
 import { compareSchemas, readSchema } from "../../src/judge/schema.ts";
 import type { WriteStatement } from "../../src/rehearsal/writers.ts";
-import * as contract from "../../target/certificate-ca-version/contract/20240802181856_require-ca-cert-key.ts";
+import * as contract from "../../target/certificate-ca-version/contract/20240802181856_drop-ca-cert-syncs.ts";
 import * as migration from "../../target/certificate-ca-version/migrations/20240802181855_ca-cert-version.ts";
 import { SYNCS } from "../../target/certificate-ca-version/online.ts";
 import { certificateCaVersion } from "../../target/certificate-ca-version/target.ts";
@@ -16,7 +16,7 @@ import { dropTargetDatabase, freshDatabase, withClient } from "./support.ts";
 const DATABASE = "nf_test_target_certificate_ca_version_online";
 const ORIGINAL = "nf_test_target_certificate_ca_version_original";
 const KEY = "certificates_cacertid_foreign";
-const NO_KEY = "certificate_authority_certs.caSecretId is not NOT NULL";
+const SAME = { missing: [], loosened: [], destroyed: [] };
 
 let url: string;
 let db: Knex;
@@ -101,17 +101,17 @@ const whileAppWrites = (use: (client: Client) => Promise<unknown>) =>
   );
 
 describe("the version migration on a running app", () => {
-  it("delivers everything upstream's migration does but the required key, which the contract step adds", async () => {
+  it("delivers everything upstream's migration does, and the contract step takes none of it away", async () => {
     const before = await schema();
     const originalUrl = await freshDatabase(ORIGINAL);
     await migrateTo(originalUrl, "test/judge/originals/certificate-ca-version", "latest");
     const original = await withClient(originalUrl, readSchema);
 
     await migrateTo(url, certificateCaVersion.migrations, "latest");
-    expect(compareSchemas({ before, original, rewritten: await schema() })).toEqual({ missing: [NO_KEY], loosened: [], destroyed: [] });
+    expect(compareSchemas({ before, original, rewritten: await schema() })).toEqual(SAME);
 
     await contract.up(db);
-    expect(compareSchemas({ before, original, rewritten: await schema() })).toEqual({ missing: [], loosened: [], destroyed: [] });
+    expect(compareSchemas({ before, original, rewritten: await schema() })).toEqual(SAME);
   });
 
   it("fills every new column, over several batches, so that every agree query answers 0", async () => {
@@ -122,6 +122,24 @@ describe("the version migration on a running app", () => {
     expect(await triggerNames()).toEqual(ALL_SYNCS);
     expect(await disagreeing()).toEqual(NONE);
     expect(await firstRow(`SELECT count(DISTINCT "caCertId")::int AS n, count(*)::int AS rows FROM certificates`)).toEqual({ n: 40, rows: 2500 });
+    const { columns } = (await schema()).certificate_authority_certs!;
+    expect([columns.version, columns.caSecretId]).toMatchObject([{ nullable: false }, { nullable: false }]);
+  });
+
+  it("stops before the key is required while a certificate has none, and finishes when run again", async () => {
+    await migration.up(db);
+    await db.raw(`ALTER TABLE certificate_authority_certs ALTER COLUMN "caSecretId" DROP NOT NULL`);
+    await db.raw(`ALTER TABLE certificate_authority_certs DISABLE TRIGGER sync_certificate_authority_certs_to_casecretid`);
+    await db.raw(`UPDATE certificate_authority_certs SET "caSecretId" = NULL WHERE "id" = ?`, [idOf("authorityCert", 1)]);
+    await db.raw(`ALTER TABLE certificate_authority_certs ENABLE TRIGGER sync_certificate_authority_certs_to_casecretid`);
+    await db.raw(`DELETE FROM certificate_authority_secret WHERE "id" = ?`, [idOf("authoritySecret", 1)]);
+
+    await expect(migration.up(db)).rejects.toMatchObject({ code: "23514" });
+
+    await db.raw(`INSERT INTO certificate_authority_secret ("caId", "encryptedPrivateKey") VALUES (?, '\\x00')`, [idOf("authority", 1)]);
+    await migration.up(db);
+    expect((await schema()).certificate_authority_certs!.columns.caSecretId).toMatchObject({ nullable: false });
+    expect(await disagreeing()).toEqual(NONE);
   });
 
   it("lets the running release write while it waits for a long transaction on certificates", async () => {
@@ -227,18 +245,14 @@ describe("the two releases side by side", () => {
     expect(await firstRow(`SELECT "caCertId" FROM certificates ORDER BY "createdAt" DESC LIMIT 1`)).toEqual({ caCertId: renewed.id });
   });
 
-  it("gives a new root authority's certificate its key, which the running release stores after it", async () => {
+  it("gives a new authority's certificate the key stored before it, and refuses one with no key yet", async () => {
     const authority = idOf("newAuthority", 1);
-    await withClient(url, async (client) => {
-      await client.query("BEGIN");
-      await client.query(
-        `INSERT INTO certificate_authority_certs ("caId", "encryptedCertificate", "encryptedCertificateChain") VALUES ($1, '\\x00', '\\x00')`,
-        [authority],
-      );
-      await client.query(`INSERT INTO certificate_authority_secret ("caId", "encryptedPrivateKey") VALUES ($1, '\\x00')`, [authority]);
-      await client.query("COMMIT");
-    });
+    const insertCert = `INSERT INTO certificate_authority_certs ("caId", "encryptedCertificate", "encryptedCertificateChain") VALUES (?, '\\x00', '\\x00')`;
 
+    await expect(db.raw(insertCert, [authority])).rejects.toMatchObject({ code: "23502" });
+
+    await db.raw(`INSERT INTO certificate_authority_secret ("caId", "encryptedPrivateKey") VALUES (?, '\\x00')`, [authority]);
+    await db.raw(insertCert, [authority]);
     const key = await firstRow(`SELECT "id" FROM certificate_authority_secret WHERE "caId" = ?`, [authority]);
     expect(await firstRow(`SELECT "caSecretId" FROM certificate_authority_certs WHERE "caId" = ?`, [authority])).toEqual({ caSecretId: key.id });
     expect(await disagreeing()).toEqual(NONE);
@@ -255,7 +269,7 @@ describe("the two releases side by side", () => {
 describe("the contract step", () => {
   beforeEach(() => migration.up(db));
 
-  it("requires the key and drops the triggers, and the next release goes on while the running one no longer can", async () => {
+  it("drops the triggers, and the next release goes on while the running one no longer can", async () => {
     await contract.up(db);
     await contract.up(db);
 
@@ -273,7 +287,7 @@ describe("the contract step", () => {
     await contract.down(db);
 
     expect(await triggerNames()).toEqual(ALL_SYNCS);
-    expect((await schema()).certificate_authority_certs!.columns.caSecretId).toMatchObject({ nullable: true });
+    expect((await schema()).certificate_authority_certs!.columns.caSecretId).toMatchObject({ nullable: false });
     await withClient(url, (client) => write(client, oldWriters, 1));
     expect(await disagreeing()).toEqual(NONE);
   });

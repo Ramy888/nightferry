@@ -40,7 +40,6 @@ async function addColumns(knex: Knex): Promise<void> {
     await createSync(trx, syncNamed("sync_certificate_authority_certs_to_version"));
     await createSync(trx, syncNamed("sync_certificate_authority_certs_to_casecretid"));
   });
-  await briefly(knex, (trx) => createSync(trx, syncNamed("sync_certificate_authority_secret_to_casecretid")));
   await briefly(knex, (trx) => trx.raw(`ALTER TABLE "${AUTHORITY}" ADD COLUMN IF NOT EXISTS "activeCaCertId" uuid`));
   await briefly(knex, (trx) => createSync(trx, syncNamed("sync_certificate_authority_certs_to_activecacertid")));
   await briefly(knex, async (trx) => {
@@ -85,9 +84,8 @@ export async function up(knex: Knex): Promise<void> {
   for (const column of FILLS) await fill(knex, column);
   for (const key of FOREIGN_KEYS) await ensureForeignKey(knex, key);
   await requireValues(knex, AUTHORITY_CERT, "version");
+  await requireValues(knex, AUTHORITY_CERT, "caSecretId");
   await requireValues(knex, CERTIFICATE, "caCertId");
-  // "caSecretId" stays nullable until the contract step: the running release stores a new root authority's certificate
-  // before its key, and the trigger on the keys fills it in only then.
   await buildIndexes(knex);
   // ACCESS EXCLUSIVE, for a change to the catalog only. Lets the next release give an authority more certificates.
   for (const { table, name } of UNIQUES) {

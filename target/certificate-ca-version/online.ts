@@ -45,14 +45,6 @@ export const SYNCS: Sync[] = [
     timing: `BEFORE INSERT OR UPDATE OF "caId", "caSecretId"`,
     body: `NEW."caSecretId" := COALESCE(NEW."caSecretId", ${keyOf('NEW."caId"')}); RETURN NEW;`,
   },
-  // The running release creates a root authority's certificate before its key, in one transaction.
-  {
-    name: "sync_certificate_authority_secret_to_casecretid",
-    table: SECRET,
-    timing: "AFTER INSERT",
-    body: `UPDATE "${AUTHORITY_CERT}" SET "caSecretId" = NEW."id" WHERE "caId" = NEW."caId" AND "caSecretId" IS NULL;
-           RETURN NULL;`,
-  },
   {
     name: "sync_certificate_authority_certs_to_activecacertid",
     table: AUTHORITY_CERT,

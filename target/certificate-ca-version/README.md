@@ -36,13 +36,11 @@ columns, foreign keys (with the same names), `NOT NULL`s and dropped unique cons
   only fills a value that a write left out, so the next release's own values are kept:
   - `sync_certificate_authority_certs_to_version` gives a new authority certificate version 1;
   - `sync_certificate_authority_certs_to_casecretid` gives it its authority's key;
-  - `sync_certificate_authority_secret_to_casecretid` does the same when the key comes after the certificate, which is how
-    the running release creates a root authority (`createCa`), in one transaction;
   - `sync_certificate_authority_certs_to_activecacertid` makes an authority's first certificate its active one;
   - `sync_certificates_to_cacertid` gives an issued certificate its authority's active certificate, else its newest.
 - Existing rows get the same values in batches of 1,000 by id (`fill`). `runBackfill` walks an integer key, and these tables
   have only a uuid.
-- The foreign keys are added `NOT VALID` and validated afterwards. `version` and `caCertId` become `NOT NULL` through a
+- The foreign keys are added `NOT VALID` and validated afterwards. `version`, `caSecretId` and `caCertId` become `NOT NULL` through a
   `NOT VALID` check that is validated, so `SET NOT NULL` does not read the rows either.
 - `caId` gets a plain index on the certificates and on the keys of the authorities, built concurrently, before the unique
   constraints that were its only index are dropped.
@@ -53,10 +51,14 @@ columns, foreign keys (with the same names), `NOT NULL`s and dropped unique cons
 - `down` drops the triggers and the foreign keys and makes the columns nullable again. It keeps the columns and their values,
   and the indexes. As upstream's `down`, it does not bring back the unique constraints.
 
-`caSecretId` stays nullable until `contract/20240802181856_require-ca-cert-key.ts`, because the running release stores a new
-root authority's certificate before its key, so no `NOT NULL` could hold at that insert. That contract step makes it
-`NOT NULL` and drops the triggers. Nothing runs it: a person signs it and runs it once the running release is gone. Its `down`
-brings the triggers back, fills again and makes `caSecretId` nullable.
+`caSecretId` is `NOT NULL` once the migration ends, as upstream's is. A first round left it nullable, and the re-rehearsal
+sent that back. The cost: the running release stores a new root authority's certificate before its key, in one transaction
+(`createCa`). After the migration that insert finds no key, so it fails with 23502 until the next release, which stores the
+key first, replaces it. Importing a certificate for an authority that already has its key, the only certificate write in
+`writers.ts`, keeps working.
+
+`contract/20240802181856_drop-ca-cert-syncs.ts` drops the triggers. Nothing runs it: a person signs it and runs it once the
+running release is gone. Its `down` brings the triggers back and fills again.
 
 ## What is this project's own
 
