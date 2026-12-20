@@ -59,23 +59,57 @@ async function canBuild(knex: Knex, { table, columns }: IndexSpec): Promise<bool
   return true;
 }
 
+// Which indexes this migration built, so that down leaves alone one that was there before it ran.
+export const BOOKKEEPING_TABLE = "migration_created_indexes";
+export const MIGRATION_ID = "20260608123213_add-certificate-requests-certificate-id-index";
+
+async function record(client: Client, name: string): Promise<void> {
+  await client.query(
+    `INSERT INTO ${BOOKKEEPING_TABLE} (migration_id, index_name) SELECT $1::text, $2::text
+     WHERE NOT EXISTS (SELECT 1 FROM ${BOOKKEEPING_TABLE} WHERE migration_id = $1 AND index_name = $2)`,
+    [MIGRATION_ID, name]
+  );
+}
+
+async function indexExists(client: Client, name: string): Promise<boolean> {
+  const { rows } = await client.query<{ found: boolean }>("SELECT to_regclass($1) IS NOT NULL AS found", [quote(name)]);
+  return rows[0]!.found;
+}
+
 // SHARE UPDATE EXCLUSIVE, which lets writes go on, also while it is waited for. A lock_timeout here would only leave an
 // invalid index behind.
 export async function up(knex: Knex): Promise<void> {
   const client: Client = await knex.client.acquireConnection();
   try {
+    await client.query(
+      `CREATE TABLE IF NOT EXISTS ${BOOKKEEPING_TABLE} (migration_id text NOT NULL, index_name text NOT NULL, created_at timestamptz DEFAULT now())`
+    );
     for (const index of [CERTIFICATE_ID_INDEX, ...PARTIAL_FK_INDEXES]) {
       if (!(await canBuild(knex, index))) continue;
-      await ensureIndex({ client, name: index.name, createSql: createSql(index), waitMs: WAIT_FOR_BUILD_MS });
+      // Recorded before the build too, so that a run killed between the build and the record still owns the index.
+      if (!(await indexExists(client, index.name))) await record(client, index.name);
+      const outcome = await ensureIndex({ client, name: index.name, createSql: createSql(index), waitMs: WAIT_FOR_BUILD_MS });
+      if (outcome !== "adopted") await record(client, index.name);
     }
   } finally {
     await knex.client.releaseConnection(client);
   }
 }
 
-// Lets writes go on, as the builds do.
+// Lets writes go on, as the builds do. Each row is deleted after its drop, so an interrupted down can run again.
 export async function down(knex: Knex): Promise<void> {
+  const { rows: table } = await knex.raw<{ rows: { found: boolean }[] }>("SELECT to_regclass(?) IS NOT NULL AS found", [
+    BOOKKEEPING_TABLE
+  ]);
+  if (!table[0]!.found) return;
+  const { rows } = await knex.raw<{ rows: { index_name: string }[] }>(
+    `SELECT index_name FROM ${BOOKKEEPING_TABLE} WHERE migration_id = ?`,
+    [MIGRATION_ID]
+  );
+  const created = new Set(rows.map(({ index_name }) => index_name));
   for (const { name } of [...PARTIAL_FK_INDEXES, CERTIFICATE_ID_INDEX]) {
+    if (!created.has(name)) continue;
     await knex.raw(`DROP INDEX CONCURRENTLY IF EXISTS ${quote(name)}`);
+    await knex.raw(`DELETE FROM ${BOOKKEEPING_TABLE} WHERE migration_id = ? AND index_name = ?`, [MIGRATION_ID, name]);
   }
 }

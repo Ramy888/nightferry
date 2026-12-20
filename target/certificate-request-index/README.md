@@ -56,14 +56,19 @@ when its build starts until the transaction ends, so writes to the requests wait
 
 The migration exports `config = { transaction: false }` and builds each index with `CREATE INDEX CONCURRENTLY` through
 `ensureIndex`, one at a time and in upstream's order. `down` drops them in reverse order with `DROP INDEX CONCURRENTLY IF
-EXISTS`. Both take only SHARE UPDATE EXCLUSIVE, which lets inserts and updates go on. The indexes keep upstream's names,
+EXISTS`, but only those this migration built. Both take only SHARE UPDATE EXCLUSIVE, which lets inserts and updates go on. The indexes keep upstream's names,
 columns and `WHERE "<column>" IS NOT NULL` predicates.
 
 - A valid index that is already there is kept. One that an interrupted run left invalid is dropped and built again. An
   index of the same name with another definition makes the migration fail rather than be taken for its own.
+- `up` records each index it builds in `migration_created_indexes`, under the migration's id, before the build when the
+  index is not there yet and again after a build or rebuild. A valid index that was already there is not recorded, so
+  `down` leaves it, and it drops nothing when that table does not exist. `down` deletes each row after its drop; the table
+  itself is never dropped.
 - As upstream does, an index is skipped when its table or one of its columns is missing.
 - No lock_timeout is set: a build that timed out would only leave an invalid index behind, and the locks it waits for do
   not block writes.
 - `test/target/certificate-request-index-online.test.ts` checks that the schema matches upstream's, that the running
   release keeps writing under a 250 ms lock_timeout while a build waits for an open transaction, and that the migration
-  can run again after an interruption and `down` can be repeated.
+  can run again after an interruption and `down` can be repeated, and that `down` keeps an index of the same name that was
+  there before `up` ran.

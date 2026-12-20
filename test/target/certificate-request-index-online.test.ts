@@ -39,6 +39,13 @@ const added = async (): Promise<Record<string, boolean>> => {
   );
   return Object.fromEntries(rows.map(({ name, valid }) => [name, valid]).sort(([a], [b]) => byCode(String(a), String(b))));
 };
+const recorded = async (): Promise<string[]> => {
+  const { rows } = await db.raw<{ rows: { index_name: string }[] }>(
+    `SELECT index_name FROM ${migration.BOOKKEEPING_TABLE} WHERE migration_id = ?`,
+    [migration.MIGRATION_ID],
+  );
+  return rows.map(({ index_name }) => index_name).sort(byCode);
+};
 const allValid = Object.fromEntries([...NAMES].sort(byCode).map((name) => [name, true]));
 
 const disagreeing = async (): Promise<number[]> => {
@@ -154,6 +161,35 @@ describe("the index migration on a running app", () => {
       for (const { name, sql, params } of newWriters) expect((await client.query(sql, params?.(3))).rowCount, name).toBe(1);
     });
     expect(await disagreeing()).toEqual(agreeing);
+  });
+
+  it("goes back without dropping an index of the same name that was there before it ran", async () => {
+    await db.raw(`CREATE INDEX certificates_caid_idx ON certificates ("caId") WHERE ("caId" IS NOT NULL)`);
+
+    await migration.up(db);
+    expect(await recorded()).toEqual(NAMES.filter((name) => name !== "certificates_caid_idx").sort(byCode));
+    await migration.down(db);
+
+    expect(await added()).toEqual({ certificates_caid_idx: true });
+    expect(await recorded()).toEqual([]);
+  });
+
+  it("still owns an index whose build was interrupted before it was recorded again", async () => {
+    await migration.up(db);
+    await db.raw(`UPDATE pg_index SET indisvalid = false WHERE indexrelid = 'certificates_caid_idx'::regclass`);
+
+    await migration.up(db);
+    await migration.down(db);
+
+    expect(await added()).toEqual({});
+  });
+
+  it("does nothing when it goes back without having run", async () => {
+    await db.raw(`CREATE INDEX certificates_caid_idx ON certificates ("caId") WHERE ("caId" IS NOT NULL)`);
+
+    await migration.down(db);
+
+    expect(await added()).toEqual({ certificates_caid_idx: true });
   });
 });
 
