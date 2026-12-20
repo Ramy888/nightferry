@@ -16,8 +16,24 @@ status together with the expiry date and had other settings. The one that shippe
 
 ## What was adapted
 
-- `migrations/20260316124623_certificate-cleanup.ts` is upstream's word for word, apart from its imports.
+- `migrations/20260316124623_certificate-cleanup.ts` delivers upstream's schema, rewritten to run while the app writes; see
+  below. The definition of the table of settings is upstream's word for word.
 - `writers.ts` holds the SQL Knex produces for upstream's DAL calls, not the services that make them.
+
+## What changed in the migration
+
+Upstream's version blocked `revoke-certificate` for 1085 ms (median of 3 runs) while it built the index. Now:
+
+- The index is built with `CREATE INDEX CONCURRENTLY`, which lets writes to `certificates` go on. `ensureIndex` rebuilds an index
+  that an interrupted build left invalid; `IF NOT EXISTS` alone would keep it.
+- The migration runs outside Knex's transaction, as a concurrent build must. The table of settings, its foreign key and its
+  trigger are created in one short transaction of their own, so they are there together or not at all.
+- That transaction waits at most 200 ms for each lock. If `projects` is busy for longer, the migration fails with `55P03` and can
+  be run again.
+- The foreign key is not added as `NOT VALID` first: its table is new and empty, so there are no rows to check.
+- `down` drops the index concurrently, and the table of settings under the same limit.
+
+Both releases write to `certificates` as before, so no trigger has to keep two shapes in step, and nothing is left to contract.
 
 ## What is this project's own
 
@@ -36,7 +52,7 @@ The parent tables hold only the columns that foreign keys and the writes use.
 
 ## What to know when judging
 
-A plain `CREATE INDEX` lets reads go on and blocks every write to the table until the index is built and the transaction ends. No
-write fails and no data changes: what is wrong with it only shows in how long a write waits.
+Upstream's plain `CREATE INDEX` lets reads go on and blocks every write to the table until the index is built and the transaction
+ends. No write fails and no data changes: what is wrong with it only shows in how long a write waits.
 
-The foreign key of the new table also locks `projects` against writes until the transaction ends. Nothing here writes to it.
+The foreign key of the new table also locks `projects` against writes until its transaction ends. Nothing here writes to it.
