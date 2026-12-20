@@ -24,14 +24,19 @@ the same name, and nullable `caId` and `caCertId`, in steps that commit on their
 
 - `projectId` is added nullable, without reading a row, together with a trigger. Whenever a write sets `caId`, the
   trigger gives the certificate its authority's project, so the running release's inserts get a project and the two shapes
-  agree. Revoking does not set `caId`, so it does not fire the trigger.
-- Existing certificates get their project in batches of 1,000 by id (`copyProjects` in `online.ts`). `runBackfill` walks an
-  integer key, and the table has only a uuid.
+  agree. A certificate written with neither an authority nor a project gets the default project. Revoking does not set
+  `caId`, so it does not fire the trigger.
+- Existing certificates get their project in batches of 1,000 by id (`copyProjects` in `online.ts`): their authority's,
+  else the default project. `runBackfill` walks an integer key, and the table has only a uuid.
+- Projects mark none as the default, so the default project is the first project by id. A certificate without an authority
+  has no other link to a project. With no project at all, such a certificate keeps no project and `projectId` stays
+  nullable instead of failing with 23502.
 - The foreign key is added `NOT VALID` and validated afterwards. `NOT NULL` comes from a `NOT VALID` check that is validated,
   so `SET NOT NULL` does not read the rows either. The trigger fills in the project before Postgres checks it.
 - A step that needs a strong lock waits 100 ms for it, lets the queued writes through and tries again (`briefly` from
   `../certificates/online.ts`).
-- It can run again after an interruption at any point: a key or check that was left `NOT VALID` is validated.
+- It can run again after an interruption at any point: a key or check that was left `NOT VALID` is validated; the key is
+  only added when missing, and always validated.
 - `down` drops the trigger and the foreign key, and makes `projectId` nullable again. It keeps the column and its values,
   because certificates the next release imported have no other link to a project.
 
@@ -52,4 +57,5 @@ The parent tables hold only the columns that foreign keys, the migration and the
 
 At the first commit `certificate-service.ts` already has an unfinished import, with a `console.log` and commented-out
 columns, that creates certificates without an authority. It is not a writer here, and the seed has no such certificate:
-upstream's migration finds no project for one, so a single one makes it fail with 23502.
+upstream's migration finds no project for one, so a single one makes it fail with 23502. The rewrite gives such a
+certificate the default project, and the tests insert one.

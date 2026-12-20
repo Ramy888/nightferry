@@ -2,7 +2,7 @@ import type { Knex } from "knex";
 
 import { briefly } from "../../certificates/online.ts";
 import { TableName } from "../../tables.ts";
-import { copyProjects, dropProjectSync, syncProject } from "../online.ts";
+import { copyProjects, defaultProject, dropProjectSync, syncProject } from "../online.ts";
 
 // Every step commits on its own, so no lock outlives its step, and every step can run again after an interruption.
 // A step that needs a strong lock waits at most 100 ms for it, lets the queued writes through and tries again.
@@ -30,23 +30,26 @@ async function isNullable(knex: Knex, column: string): Promise<boolean> {
   return rows[0]?.nullable ?? false;
 }
 
-// Also finishes a key that an interrupted run left NOT VALID: only adding it is skipped when it exists, never validating.
+// Adds the key NOT VALID unless it exists, then always validates it, so a key an interrupted run left NOT VALID is
+// finished too.
 async function ensureProjectKey(knex: Knex): Promise<void> {
-  // SHARE ROW EXCLUSIVE on certificates and projects, for a change to the catalog only: NOT VALID reads no row.
-  await briefly(knex, async (trx) => {
-    if (await hasConstraint(trx, PROJECT_KEY)) return;
-    await trx.raw(`
-      ALTER TABLE "${TABLE}" ADD CONSTRAINT "${PROJECT_KEY}" FOREIGN KEY ("projectId")
-      REFERENCES "${TableName.Project}" ("id") ON DELETE CASCADE NOT VALID
-    `);
-  });
+  if (!(await hasConstraint(knex, PROJECT_KEY))) {
+    // SHARE ROW EXCLUSIVE on certificates and projects, for a change to the catalog only: NOT VALID reads no row.
+    await briefly(knex, (trx) =>
+      trx.raw(`
+        ALTER TABLE "${TABLE}" ADD CONSTRAINT "${PROJECT_KEY}" FOREIGN KEY ("projectId")
+        REFERENCES "${TableName.Project}" ("id") ON DELETE CASCADE NOT VALID
+      `),
+    );
+  }
   // SHARE UPDATE EXCLUSIVE lets writes go on while the rows are read. Does nothing to a valid key.
   await knex.raw(`ALTER TABLE "${TABLE}" VALIDATE CONSTRAINT "${PROJECT_KEY}"`);
 }
 
 // Safe for the running release, whose inserts leave out the project: the trigger fills it in before Postgres checks.
+// Without any project, a certificate without an authority has none to get, so the column stays nullable.
 async function requireProject(knex: Knex): Promise<void> {
-  if (!(await isNullable(knex, "projectId"))) return;
+  if (!(await isNullable(knex, "projectId")) || (await defaultProject(knex)) === null) return;
   // ACCESS EXCLUSIVE, for a change to the catalog only. Dropped first in case an interrupted run left it NOT VALID.
   await briefly(knex, async (trx) => {
     await trx.raw(`ALTER TABLE "${TABLE}" DROP CONSTRAINT IF EXISTS "${PROJECT_CHECK}"`);

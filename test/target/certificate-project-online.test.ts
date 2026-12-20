@@ -5,6 +5,7 @@ import { compareSchemas, readSchema } from "../../src/judge/schema.ts";
 import type { WriteStatement } from "../../src/rehearsal/writers.ts";
 import * as contract from "../../target/certificate-project/contract/20250429203305_drop-certificate-project-sync.ts";
 import * as migration from "../../target/certificate-project/migrations/20250429203304_certificates-ca-relation-removal.ts";
+import { SYNC } from "../../target/certificate-project/online.ts";
 import { certificateProject } from "../../target/certificate-project/target.ts";
 import { newWriters, oldWriters } from "../../target/certificate-project/writers.ts";
 import { migrateTo } from "../../target/migrate.ts";
@@ -61,6 +62,19 @@ const keyValidated = async () =>
     .certificates!.constraints.filter(({ definition }) => definition.startsWith(PROJECT_KEY))
     .map(({ validated }) => validated);
 
+/** Whether `certificates` has the trigger that keeps the project in step with the authority. */
+const hasSync = async () => (await schema()).certificates!.triggers.some(({ definition }) => definition.includes(`${SYNC}()`));
+
+// A certificate that no authority issued, as upstream's unfinished import wrote, before the migration.
+const insertAuthorityLess = () =>
+  db.raw(
+    `INSERT INTO certificates ("status", "serialNumber", "friendlyName", "commonName", "notBefore", "notAfter")
+     VALUES ('active', 'authority-less', 'imported', 'imported', now(), now() + INTERVAL '1 day') RETURNING "id"`,
+  );
+
+const projectOf = async (serialNumber: string): Promise<string | null> =>
+  (await db.raw(`SELECT "projectId" FROM certificates WHERE "serialNumber" = ?`, [serialNumber])).rows[0].projectId;
+
 const firstRow = async (sql: string, bindings: string[] = []): Promise<Record<string, string>> =>
   (await db.raw(sql, bindings)).rows[0];
 
@@ -103,10 +117,39 @@ describe("the project migration on a running app", () => {
   });
 
   it("gives every certificate, over several batches, the project of its authority", async () => {
+    expect(await hasSync()).toBe(false);
+
     await migration.up(db);
 
+    expect(await hasSync()).toBe(true);
     expect(await disagreeing()).toEqual([0, 0]);
     expect((await db.raw(`SELECT count(DISTINCT "projectId")::int AS n FROM certificates`)).rows[0].n).toBe(20);
+  });
+
+  it("gives a certificate without an authority the first project, so the project can be required", async () => {
+    await insertAuthorityLess();
+    const first = (await db.raw(`SELECT min("id") AS "id" FROM projects`)).rows[0].id;
+
+    await migration.up(db);
+
+    expect(await projectOf("authority-less")).toBe(first);
+    expect((await schema()).certificates!.columns.projectId).toMatchObject({ nullable: false });
+    expect(await disagreeing()).toEqual([0, 0]);
+  });
+
+  it("leaves the project nullable when there is no project for a certificate without an authority", async () => {
+    await db.raw("DELETE FROM projects");
+    await insertAuthorityLess();
+
+    await migration.up(db);
+
+    expect(await projectOf("authority-less")).toBeNull();
+    const { columns, constraints } = (await schema()).certificates!;
+    expect(columns.projectId).toMatchObject({ nullable: true });
+    expect(columns.caId).toMatchObject({ nullable: true });
+    expect(constraints.filter(({ definition }) => definition.startsWith(PROJECT_KEY)).map(({ validated }) => validated)).toEqual([
+      true,
+    ]);
   });
 
   it("lets the running release write while it waits for a long transaction on certificates", async () => {
@@ -165,10 +208,10 @@ describe("the project migration on a running app", () => {
     await migration.down(db);
     await migration.down(db);
 
-    const { columns, constraints, triggers } = (await schema()).certificates!;
+    const { columns, constraints } = (await schema()).certificates!;
     expect(columns.projectId).toMatchObject({ nullable: true });
     expect(constraints.filter(({ definition }) => definition.startsWith(PROJECT_KEY))).toEqual([]);
-    expect(triggers).toHaveLength(1);
+    expect(await hasSync()).toBe(false);
     expect(await projects()).toEqual(kept);
     await withClient(url, (client) => write(client, oldWriters, 2));
 
@@ -197,6 +240,14 @@ describe("the two releases side by side", () => {
     expect(row.projectId).toBe(other.projectId);
   });
 
+  it("gives a certificate written without an authority or a project the first project", async () => {
+    const first = (await db.raw(`SELECT min("id") AS "id" FROM projects`)).rows[0].id;
+
+    await insertAuthorityLess();
+
+    expect(await projectOf("authority-less")).toBe(first);
+  });
+
   it("keeps the authority's project over another one a release writes", async () => {
     const cert = await firstRow(`SELECT "id", "caId", "projectId" FROM certificates ORDER BY "id" LIMIT 1`);
     const project = await firstRow(`SELECT "id" FROM projects WHERE "id" <> ? LIMIT 1`, [cert.projectId!]);
@@ -218,7 +269,7 @@ describe("the contract step", () => {
     await contract.up(db);
     await contract.up(db);
 
-    expect((await schema()).certificates!.triggers).toHaveLength(1);
+    expect(await hasSync()).toBe(false);
     await withClient(url, async (client) => {
       await write(client, newWriters, 1);
       await expect(client.query(oldWriters[0]!.sql, oldWriters[0]!.params?.(2))).rejects.toMatchObject({ code: "23502" });
@@ -227,9 +278,11 @@ describe("the contract step", () => {
 
   it("brings the trigger back, and the running release goes on", async () => {
     await contract.up(db);
+    expect(await hasSync()).toBe(false);
 
     await contract.down(db);
 
+    expect(await hasSync()).toBe(true);
     await withClient(url, (client) => write(client, oldWriters, 1));
     expect(await disagreeing()).toEqual([0, 0]);
   });
