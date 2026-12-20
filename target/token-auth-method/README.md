@@ -12,10 +12,37 @@ project. They come from Infisical outside any `ee/` folder, at two commits:
 
 ## What was adapted
 
-- `migrations/20241014084900_identity-multiple-auth-methods.ts` is upstream's word for word, apart from its imports.
+- `migrations/20241014084900_identity-multiple-auth-methods.ts` is rewritten to run while the app writes; see below.
 - `writers.ts` holds the SQL Knex produces for upstream's DAL calls, not the services that make them.
 - The sources of the second commit already write `accessTokenPeriod` and `subOrganizationId` at login. Later migrations add
   those columns, so the login of the next release leaves them out here.
+
+## What the rewrite changed
+
+Under load, upstream's migration was stopped after 300 s, and 479 tokens did not have the auth method of their identity:
+its loop reread the whole table for tokens without one while the running release kept logging in without one. The
+rewrite delivers the same column, NOT NULL and auth methods in steps that each commit on their own and can run again:
+
+1. The nullable column and the trigger function `sync_identity_access_token_auth_method()` come together, without reading
+   a row. Its `BEFORE INSERT` trigger on `identity_access_tokens` gives a token without an auth method that of its
+   identity, so the running release's login no longer leaves one empty. Its `AFTER UPDATE OF "authMethod"` trigger on
+   `identities` carries a changed auth method to the identity's tokens.
+2. The existing tokens are filled in batches of 1,000 that walk the primary key once, with a pause of 50 ms between them
+   and a `statement_timeout` of 30 s each. The trigger covers every token written since step 1, so one walk suffices. As
+   upstream's UPDATE did, this stamps `updatedAt`. The loop is the migration's own: `runBackfill` walks an integer key,
+   and the ids here are text.
+3. A check is added NOT VALID and then validated while writes go on. With it, `SET NOT NULL` need not read the table. The
+   check is dropped again.
+
+Every strong lock is asked for with a `lock_timeout` of 100 ms and asked for again after a pause, through `briefly` in
+`../certificates/online.ts`.
+
+Upstream deleted the tokens of identities without an auth method. The rewrite deletes nothing: if such tokens exist,
+the migration fails at VALIDATE, before NOT NULL, and a person has to decide about them.
+
+`down` removes the triggers and NOT NULL, but keeps the column and its auth methods, where upstream dropped them.
+Nothing has to be contracted later. The triggers may stay, or be dropped once no release logs in without an auth method.
+While they stay, a change to an identity's `authMethod` overwrites the auth method of all its tokens.
 
 ## What is this project's own
 
