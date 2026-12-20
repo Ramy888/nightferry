@@ -12,8 +12,21 @@ project. They come from Infisical outside any `ee/` folder, at two commits:
 
 ## What was adapted
 
-- `migrations/20250319134021_recursive-folder-index.ts` is upstream's word for word, apart from its imports.
+- `migrations/20250319134021_recursive-folder-index.ts` is rewritten to run while the app writes; see below.
 - `writers.ts` holds the SQL Knex produces for upstream's DAL calls, not the services that make them.
+
+## What changed in the migration
+
+Upstream's migration built the index with a plain `CREATE INDEX`, which blocked `update-folder` for 671 ms under load. The
+rewrite leaves the same index, with the same name and columns, and differs in how it gets there:
+
+- It builds the index with `CREATE INDEX CONCURRENTLY` and removes it with `DROP INDEX CONCURRENTLY`, so folders can be
+  created and updated meanwhile. Neither can run in a transaction, so the migration exports `config = { transaction: false }`.
+- It can be run again after an interruption. `ensureIndex` keeps a valid index, waits for a build that is still running, and
+  rebuilds an invalid index that a failed build left. Undoing it twice is safe too.
+- Both statements wait for open transactions that use the table, which blocks no write. A `lock_timeout` of 30 s ends each such
+  wait; run the migration again after that.
+- It no longer skips the index when `parentId` or `name` is missing, but fails. The base always has both.
 
 ## What is this project's own
 
@@ -32,5 +45,5 @@ table of environments holds only the id, which is all the foreign key uses.
 
 ## What to know when judging
 
-A plain `CREATE INDEX` lets reads go on and blocks every write to the table until the index is built. No write fails and no
+Upstream's plain `CREATE INDEX` lets reads go on and blocks every write to the table until the index is built. No write fails and no
 data changes, so what is wrong with it only shows in how long a write waits.
