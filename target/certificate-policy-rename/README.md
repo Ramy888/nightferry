@@ -42,7 +42,8 @@ The deletes of templates and profiles: the judge counts rows, and would take the
 
 Nothing is renamed or dropped. The new table and column stand beside the old ones, and triggers keep both equal:
 
-1. `pki_certificate_policies` is created like the templates, with its own foreign key to the projects.
+1. `pki_certificate_policies` is created like the templates, with its own foreign key to the projects. `LIKE` copies no foreign
+   key, and a repeated run adds a constraint only if `pg_constraint` does not have it.
 2. Triggers on both tables repeat every insert, update and delete in the other one (`sync.ts`). Updates and deletes take turns
    through an advisory lock, held until the transaction ends, because two releases that change the same row would deadlock.
    So these writes to templates and policies run one at a time while both tables exist. The key columns of the other row are
@@ -52,13 +53,17 @@ Nothing is renamed or dropped. The new table and column stand beside the old one
    changes both to different values stores the template's.
 4. `runBackfill` copies the templates, then fills the profiles, in batches of 500. It needs a whole number to go by and these
    rows have a uuid, so `certificate_policies_to_copy` and `certificate_profiles_to_fill` number them. `updatedAt` stays as it was.
+   Every run looks again for rows without a copy and adds them to the list, also when an earlier run was interrupted or finished.
 5. The foreign key and NOT NULL are added without reading the rows under a strong lock: NOT VALID first, then VALIDATE.
 
 Every step commits on its own and can be repeated after an interruption. A statement that needs a strong lock waits for it for
-100 ms at most and then tries again (`online.ts`). `down` removes only what `up` added.
+100 ms at most and then tries again (`online.ts`). `down` removes only what `up` added,
+after it has given the old table and column whatever only the new ones hold.
 
-`contract/20260201000000_drop-certificate-template-names.ts` drops the old table and column, the triggers and the two lists.
-Nothing runs it: a person signs it and runs it once the old release is gone.
+`contract/20260201000000_drop-certificate-template-names.ts` drops the old table and column, the triggers and the lists.
+Nothing runs it: a person signs it and runs it once the old release is gone. Its `down` builds the old names again from the new
+ones, with the same steps as the migration but the other way round (`names.ts`). Neither the contract nor the `down` of the
+migration drops anything when the names that should stay are missing.
 
 ## What to know when judging
 

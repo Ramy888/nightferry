@@ -50,6 +50,30 @@ async function sendAll(writers: WriteStatement[]): Promise<void> {
   });
 }
 
+/** Stops the second batch of the backfill that goes by `list`. Returns what lets it go on. */
+async function pullThePlug(list: string): Promise<() => Promise<unknown>> {
+  // Makes the table of the backfills, so that it can have a trigger.
+  await ask("CREATE TABLE numbers (id bigint)");
+  await runBackfill({ url, plan: { id: "numbers", table: "numbers", key: "id", set: "id = id", where: "true", batchSize: 1 } });
+  await ask(`
+    CREATE FUNCTION pull_the_plug() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE 'plug pulled'; END $$;
+    CREATE TRIGGER pull_the_plug BEFORE UPDATE ON nightferry_backfill
+      FOR EACH ROW WHEN (NEW.batches = 2 AND NEW.table_name = '${list}') EXECUTE FUNCTION pull_the_plug();`);
+  return () => ask("DROP TRIGGER pull_the_plug ON nightferry_backfill");
+}
+
+/** Writes to `table` behind the back of the triggers that keep the names in step. */
+async function askUnseen(table: string, sql: string, values: unknown[] = []): Promise<void> {
+  await ask(`ALTER TABLE ${table} DISABLE TRIGGER USER`);
+  await ask(sql, values);
+  await ask(`ALTER TABLE ${table} ENABLE TRIGGER USER`);
+}
+
+const addUnseen = (table: string, name: string) =>
+  askUnseen(table, `INSERT INTO ${table} ("projectId", name) VALUES ($1, $2)`, [idOf("project", 1), name]);
+
+const named = (table: string, name: string) => ask(`SELECT name FROM ${table} WHERE name LIKE $1`, [name]);
+
 beforeEach(async () => {
   url = await freshDatabase(DATABASE);
   await migrateTo(url, target.migrations, target.before);
@@ -72,8 +96,8 @@ describe("the policy rename while the app runs", () => {
     }
     expect(errorsOf(during)).toEqual([]);
 
-    const named = (release: string, writers: WriteStatement[]) => writers.map((writer) => ({ ...writer, name: `${release}:${writer.name}` }));
-    const both = await startWriters({ url, statements: [...named("old", target.oldWriters), ...named("new", target.newWriters)], pauseMs: 0 });
+    const prefixed = (release: string, writers: WriteStatement[]) => writers.map((writer) => ({ ...writer, name: `${release}:${writer.name}` }));
+    const both = await startWriters({ url, statements: [...prefixed("old", target.oldWriters), ...prefixed("new", target.newWriters)], pauseMs: 0 });
     await both.settle();
     await new Promise((resolve) => setTimeout(resolve, 1000));
     expect(errorsOf(await both.stop())).toEqual([]);
@@ -101,24 +125,52 @@ describe("the policy rename while the app runs", () => {
   });
 
   it("goes on after an interruption, with what the app wrote in between", async () => {
-    // Makes the table of the backfills, so that a trigger can stop the second batch.
-    await ask("CREATE TABLE numbers (id bigint)");
-    await runBackfill({ url, plan: { id: "numbers", table: "numbers", key: "id", set: "id = id", where: "true", batchSize: 1 } });
-    await withClient(url, (client) =>
-      client.query(`
-        CREATE FUNCTION pull_the_plug() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE 'plug pulled'; END $$;
-        CREATE TRIGGER pull_the_plug BEFORE UPDATE ON nightferry_backfill
-          FOR EACH ROW WHEN (NEW.batches = 2) EXECUTE FUNCTION pull_the_plug();`),
-    );
+    const plugIn = await pullThePlug("certificate_policies_to_copy");
     await expect(up()).rejects.toThrow("plug pulled");
     expect(await ask(`SELECT count(*)::int AS copied FROM ${POLICIES}`)).toEqual([{ copied: 500 }]);
 
     await sendAll(target.oldWriters);
-    await ask("DROP TRIGGER pull_the_plug ON nightferry_backfill");
+    const created = await named(TEMPLATES, "created-%");
+    expect(created).toHaveLength(1);
+    // A template no trigger repeats, so that only the list can bring it over.
+    await addUnseen(TEMPLATES, "unseen");
+    await plugIn();
     await up();
+    expect(await named(POLICIES, "created-%")).toEqual(created);
+    expect(await named(POLICIES, "unseen")).toHaveLength(1);
     await expectInStep();
+
+    await addUnseen(TEMPLATES, "unseen after the end");
     await up();
+    expect(await named(POLICIES, "unseen after the end")).toHaveLength(1);
     await expectInStep();
+  });
+
+  it("fills a profile that came after the list of an interrupted run", async () => {
+    const plugIn = await pullThePlug("certificate_profiles_to_fill");
+    await expect(up()).rejects.toThrow("plug pulled");
+    await askUnseen(
+      "pki_certificate_profiles",
+      `INSERT INTO pki_certificate_profiles ("projectId", slug, "enrollmentType", "certificateTemplateId") VALUES ($1, 'unseen', 'api', $2)`,
+      [idOf("project", 1), idOf("policy", 1)],
+    );
+    await plugIn();
+    await up();
+    expect(await ask(`SELECT "certificatePolicyId" AS policy FROM pki_certificate_profiles WHERE slug = 'unseen'`)).toEqual([
+      { policy: idOf("policy", 1) },
+    ]);
+    await expectInStep();
+  });
+
+  it("adds each constraint once, however often it runs", async () => {
+    const constraints = () =>
+      ask(`SELECT conname, pg_get_constraintdef(oid) AS definition, convalidated FROM pg_constraint
+           WHERE conrelid IN ('${POLICIES}'::regclass, 'pki_certificate_profiles'::regclass) ORDER BY conname`);
+    await up();
+    const once = await constraints();
+    expect(once.filter(({ conname }) => conname === `${POLICIES}_projectid_foreign`)).toHaveLength(1);
+    await up();
+    expect(await constraints()).toEqual(once);
   });
 
   it("waits for a transaction that holds a table, without failing", async () => {
@@ -199,6 +251,18 @@ describe("the policy rename while the app runs", () => {
     await expectInStep();
   });
 
+  it("gives the old names what only the new ones hold before it rolls back", async () => {
+    await up();
+    await addUnseen(POLICIES, "unseen");
+    const id = idOf("profile", 3);
+    await askUnseen("pki_certificate_profiles", `UPDATE pki_certificate_profiles SET "certificatePolicyId" = $1 WHERE id = $2`, [idOf("policy", 23), id]);
+    await withKnex(migration.down);
+    expect(await named(TEMPLATES, "unseen")).toHaveLength(1);
+    expect(await ask(`SELECT "certificateTemplateId" AS template FROM pki_certificate_profiles WHERE id = $1`, [id])).toEqual([
+      { template: idOf("policy", 23) },
+    ]);
+  });
+
   it("leaves the next release working once the old names are dropped for good", async () => {
     await up();
     await withKnex(contract.up);
@@ -207,7 +271,38 @@ describe("the policy rename while the app runs", () => {
       (SELECT count(*)::int FROM information_schema.columns
        WHERE table_name = 'pki_certificate_profiles' AND column_name = 'certificateTemplateId') AS columns`);
     expect(old).toEqual({ templates: null, columns: 0 });
-    await expect(contract.down()).rejects.toThrow("backup");
+    await withKnex(contract.up);
+    await sendAll(target.newWriters);
+  });
+
+  it("builds the old names again from the new ones, for both releases", async () => {
+    const schema = () => withClient(url, readSchema);
+    const profiles = `SELECT id, "certificatePolicyId", "updatedAt" FROM pki_certificate_profiles ORDER BY id`;
+    await up();
+    const before = await schema();
+    await withKnex(contract.up);
+    await sendAll(target.newWriters);
+    const kept = { policies: await ask(`SELECT * FROM ${POLICIES} ORDER BY id`), profiles: await ask(profiles) };
+
+    await withKnex(contract.down);
+    expect(await ask(`SELECT * FROM ${POLICIES} ORDER BY id`)).toEqual(kept.policies);
+    expect(await ask(profiles)).toEqual(kept.profiles);
+    await expectInStep();
+    // It does report the old names as destroyed, because the contract dropped them before they were built again.
+    expect(compareSchemas({ before, original: before, rewritten: await schema() })).toMatchObject({ missing: [], loosened: [] });
+
+    await sendAll([...target.oldWriters, ...target.newWriters]);
+    await withKnex(contract.down);
+    await up();
+    await expectInStep();
+  });
+
+  it("refuses to drop the only names there are", async () => {
+    await expect(withKnex(contract.up)).rejects.toThrow(`${POLICIES} and certificatePolicyId have to exist`);
+    await up();
+    await withKnex(contract.up);
+    await expect(withKnex(migration.down)).rejects.toThrow(`${TEMPLATES} and certificateTemplateId have to exist`);
+    await sendAll(target.newWriters);
   });
 });
 

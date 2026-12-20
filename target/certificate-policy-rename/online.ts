@@ -68,11 +68,22 @@ export interface ListedFill {
 
 export const backfillId = (list: string): string => `certificate-policy-rename:${list}`;
 
+/** Makes the next run of these backfills start from the first number; what is done stays marked in the list. */
+export async function forgetBackfills(knex: Knex, lists: string[]): Promise<void> {
+  if (await knex.schema.hasTable("nightferry_backfill")) {
+    await knex("nightferry_backfill").whereIn("id", lists.map(backfillId)).delete();
+  }
+}
+
+/** Fills the rows that `ids` finds now, and those an interrupted run still had to do. */
 export async function fillListed(knex: Knex, { list, ids, fill }: ListedFill): Promise<void> {
   await withShortLocks(knex, async (trx) => {
-    if (await trx.schema.hasTable(list)) return;
-    await trx.raw(`CREATE TABLE "${list}" (n bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, id uuid NOT NULL, done boolean NOT NULL DEFAULT false)`);
-    await trx.raw(`INSERT INTO "${list}" (id) ${ids}`);
+    await trx.raw(`CREATE TABLE IF NOT EXISTS "${list}" (n bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, id uuid NOT NULL, done boolean NOT NULL DEFAULT false)`);
+    const { rowCount } = await trx.raw(`
+      INSERT INTO "${list}" (id) SELECT id FROM (${ids}) AS wanted
+      WHERE NOT EXISTS (SELECT 1 FROM "${list}" AS listed WHERE listed.id = wanted.id AND NOT listed.done)`);
+    // A backfill stops at the highest number there was when it began, so it would never reach the new ones.
+    if (rowCount > 0) await forgetBackfills(trx, [list]);
   });
   await runBackfill({
     url: urlOf(knex),

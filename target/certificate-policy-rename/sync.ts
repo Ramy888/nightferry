@@ -4,6 +4,36 @@ const POLICIES = TableName.PkiCertificatePolicy;
 const TEMPLATES = TableName.PkiCertificateTemplateV2;
 const PROFILES = TableName.PkiCertificateProfile;
 
+/** What one release calls the table and the column, and what fills them from those of the other release. */
+export interface Names {
+  table: string;
+  column: string;
+  /** SQL function that copies one row into the table, and the list of rows to copy. */
+  copy: string;
+  copyList: string;
+  /** SQL function that fills the column of one profile, and the list of profiles to fill. */
+  fill: string;
+  fillList: string;
+}
+
+export const OLD: Names = {
+  table: TEMPLATES,
+  column: "certificateTemplateId",
+  copy: "restore_certificate_template",
+  copyList: "certificate_templates_to_restore",
+  fill: "restore_certificate_profile",
+  fillList: "certificate_profiles_to_restore",
+};
+
+export const NEW: Names = {
+  table: POLICIES,
+  column: "certificatePolicyId",
+  copy: "copy_certificate_policy",
+  copyList: "certificate_policies_to_copy",
+  fill: "fill_certificate_profile",
+  fillList: "certificate_profiles_to_fill",
+};
+
 /** The columns of the primary key and of the unique constraint. */
 const KEYS = ["id", "projectId", "name"];
 const OTHERS = [
@@ -63,6 +93,9 @@ export const MIRROR_TABLES: string[] = [
   ...mirrorTriggers(TEMPLATES, "certificate_templates_to_policies"),
 ];
 
+/** Triggers run in the order of their names: this one after "pki_certificate_profiles_updatedAt", which the base migration made. */
+export const COLUMN_TRIGGER = `${PROFILES}_updatedAt_then_policy`;
+
 /** Keeps both columns of a profile equal, whichever of the two a release writes to. */
 export const MIRROR_COLUMNS: string[] = [
   triggerFunction(
@@ -70,31 +103,41 @@ export const MIRROR_COLUMNS: string[] = [
     `IF TG_OP = 'INSERT' THEN
        NEW."certificatePolicyId" := COALESCE(NEW."certificatePolicyId", NEW."certificateTemplateId");
        NEW."certificateTemplateId" := COALESCE(NEW."certificateTemplateId", NEW."certificatePolicyId");
-     ELSIF NEW."certificateTemplateId" IS DISTINCT FROM OLD."certificateTemplateId" THEN
-       NEW."certificatePolicyId" := NEW."certificateTemplateId";
-     ELSIF NEW."certificatePolicyId" = NEW."certificateTemplateId" AND OLD."certificatePolicyId" IS NULL THEN
+     ELSIF NEW."certificatePolicyId" = NEW."certificateTemplateId"
+       AND (OLD."certificatePolicyId" IS NULL OR OLD."certificateTemplateId" IS NULL) THEN
        -- The backfill is no change of the profile.
        NEW."updatedAt" := OLD."updatedAt";
+     ELSIF NEW."certificateTemplateId" IS DISTINCT FROM OLD."certificateTemplateId" THEN
+       NEW."certificatePolicyId" := NEW."certificateTemplateId";
      ELSIF NEW."certificatePolicyId" IS DISTINCT FROM OLD."certificatePolicyId" THEN
        NEW."certificateTemplateId" := NEW."certificatePolicyId";
      END IF;
      RETURN NEW;`,
   ),
-  // Triggers run in the order of their names, and this one has to come after "pki_certificate_profiles_updatedAt".
-  `CREATE OR REPLACE TRIGGER "${PROFILES}_updatedAt_then_policy" BEFORE INSERT OR UPDATE ON "${PROFILES}"
+  `CREATE OR REPLACE TRIGGER "${COLUMN_TRIGGER}" BEFORE INSERT OR UPDATE ON "${PROFILES}"
    FOR EACH ROW EXECUTE FUNCTION certificate_profiles_policy()`,
 ];
 
-export const FILL_FUNCTIONS: string[] = [
-  // The lock makes it wait for an update under way, whose trigger finds no policy to change yet.
-  `CREATE OR REPLACE FUNCTION copy_certificate_policy(template uuid) RETURNS boolean LANGUAGE plpgsql AS $$ BEGIN
-     INSERT INTO "${POLICIES}" (${listOf()})
-     SELECT ${listOf()} FROM "${TEMPLATES}" WHERE id = template FOR SHARE
+export const fillFunctions = (to: Names, from: Names): string[] => [
+  // The lock makes it wait for an update under way, whose trigger finds no twin to change yet.
+  `CREATE OR REPLACE FUNCTION ${to.copy}(source uuid) RETURNS boolean LANGUAGE plpgsql AS $$ BEGIN
+     INSERT INTO "${to.table}" (${listOf()})
+     SELECT ${listOf()} FROM "${from.table}" WHERE id = source FOR SHARE
      ON CONFLICT (id) DO NOTHING;
      RETURN true;
    END $$`,
-  `CREATE OR REPLACE FUNCTION fill_certificate_profile(profile uuid) RETURNS boolean LANGUAGE plpgsql AS $$ BEGIN
-     UPDATE "${PROFILES}" SET "certificatePolicyId" = "certificateTemplateId" WHERE id = profile AND "certificatePolicyId" IS NULL;
+  `CREATE OR REPLACE FUNCTION ${to.fill}(profile uuid) RETURNS boolean LANGUAGE plpgsql AS $$ BEGIN
+     UPDATE "${PROFILES}" SET "${to.column}" = "${from.column}" WHERE id = profile AND "${to.column}" IS NULL;
      RETURN true;
    END $$`,
 ];
+
+export const RESTORE_TEMPLATES = `
+  INSERT INTO "${TEMPLATES}" (${listOf()})
+  SELECT ${listOf()} FROM "${POLICIES}" AS policy
+  WHERE NOT EXISTS (SELECT 1 FROM "${TEMPLATES}" AS template WHERE template.id = policy.id)
+  ON CONFLICT (id) DO NOTHING`;
+
+export const RESTORE_PROFILES = `
+  UPDATE "${PROFILES}" SET "certificateTemplateId" = "certificatePolicyId"
+  WHERE "certificatePolicyId" IS NOT NULL AND "certificateTemplateId" IS DISTINCT FROM "certificatePolicyId"`;
