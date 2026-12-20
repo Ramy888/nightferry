@@ -4,11 +4,15 @@ import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { migrateTo } from "../../target/migrate.ts";
 import { quoteIdent, withCopy } from "../rehearsal/copy.ts";
-import { close, connect } from "../rehearsal/db.ts";
+import { close, connect, errorCode, messageOf } from "../rehearsal/db.ts";
 import type { Target } from "./target.ts";
 
 /** This program's own checkout, the only source of what judges a migration. */
 export const OWN_ROOT = fileURLToPath(new URL("../../", import.meta.url));
+
+/** How long one statement of the migrations or the seed may take. */
+const STATEMENT_LIMIT_MS = 10 * 60_000;
+const QUERY_CANCELED = "57014";
 
 const LOCAL_IMPORT = /from "(\.[^"]+)"/g;
 
@@ -59,7 +63,14 @@ export function requireSameStart(root: string, target: Target): void {
 }
 
 /** Returns the name of a seeded database at `before`, building it first when there is none. */
-export async function ensureTemplate(adminUrl: string, root: string, target: Target, rows: number, prefix = "nf_"): Promise<string> {
+export async function ensureTemplate(
+  adminUrl: string,
+  root: string,
+  target: Target,
+  rows: number,
+  prefix = "nf_",
+  limitMs = STATEMENT_LIMIT_MS,
+): Promise<string> {
   requireSameStart(root, target);
   const name = templateName(target, rows, prefix);
   const admin = await connect(adminUrl);
@@ -70,9 +81,21 @@ export async function ensureTemplate(adminUrl: string, root: string, target: Tar
     if (rowCount === 1) return name;
     const unfinished = name.replace(`${prefix}tpl_`, `${prefix}tmp_`);
     await withCopy({ adminUrl, template: "template0", name: unfinished }, async (url) => {
-      await migrateTo(url, join(OWN_ROOT, target.migrations), target.before);
-      await target.seed(url, rows);
-      await admin.query(`ALTER DATABASE ${quoteIdent(unfinished)} RENAME TO ${quoteIdent(name)}`);
+      const database = quoteIdent(unfinished);
+      // Set on the database, so that it holds in every session, whichever way a seed connects.
+      await admin.query(`ALTER DATABASE ${database} SET statement_timeout = ${limitMs}`);
+      try {
+        await migrateTo(url, join(OWN_ROOT, target.migrations), target.before);
+        await target.seed(url, rows);
+      } catch (error) {
+        if (errorCode(error) !== QUERY_CANCELED) throw error;
+        throw new Error(
+          `the template of ${target.name} with ${rows} rows was not built, with a limit of ${limitMs} ms per statement: ${messageOf(error)}`,
+          { cause: error },
+        );
+      }
+      await admin.query(`ALTER DATABASE ${database} RESET statement_timeout`);
+      await admin.query(`ALTER DATABASE ${database} RENAME TO ${quoteIdent(name)}`);
     });
     return name;
   } finally {

@@ -128,7 +128,7 @@ const table = ({ units }: NightRecord): string => `| Migration | Verdict before 
 | --- | --- | ---: | ---: | ---: | ---: | ---: | --- | --- |
 ${units.map(tableRow).join("\n")}
 
-The longest blocked write is the median of the judge's runs; failed writes are added up over all of them. A dash means not measured.`;
+The longest blocked write is the median of the judge's runs; failed writes are added up over all of them. A migration that the judge stopped at its time limit has fewer runs. A dash means not measured.`;
 
 function outcomeOf(entry: RoundRecord): string {
   const back = sentBackFor(entry);

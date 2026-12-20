@@ -18,7 +18,7 @@ What waits for you, most urgent first:
 | 20261201\_events | hurts | 700 ms | — | 0 | — | 2 | [5](https://github.com/acme/app/pull/5) | parked |
 | 20261201\_users | hurts | 800 ms | 12 ms | 0 | 0 | 1 | 5 | pull request closed without merging |
 
-The longest blocked write is the median of the judge's runs; failed writes are added up over all of them. A dash means not measured.
+The longest blocked write is the median of the judge's runs; failed writes are added up over all of them. A migration that the judge stopped at its time limit has fewer runs. A dash means not measured.
 
 ## What happened to each
 
