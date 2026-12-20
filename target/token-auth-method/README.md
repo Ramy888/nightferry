@@ -36,28 +36,25 @@ The parent tables hold only the columns that foreign keys, the migration and the
 
 ## What the rewrite changed
 
-It delivers upstream's column, still nullable, plus two triggers. Upstream's NOT NULL is a step of its own, see
-[The contract step](#the-contract-step). The steps, each of which can be repeated after an interruption:
+It delivers upstream's column, NOT NULL as upstream leaves it, plus two triggers that keep it in step with
+`identities.authMethod`. The steps, each of which can be repeated after an interruption:
 
 1. It adds `authMethod`, nullable, together with a trigger that fills it from the identity when a login brings none, as the
    logins of the running release do.
 2. A trigger on `identities` passes a changed `authMethod` on to the identity's tokens. It does not pass on a null: the column
-   becomes NOT NULL in the contract step, and from then on that would make the app's own update fail.
+   ends NOT NULL, so that would make the app's own update fail.
 3. It fills the tokens in batches of 1,000, in the order of their ids, each in a short transaction. A batch takes only tokens
    without an auth method whose identity has one, so a run after an interruption goes on with those that are left. It passes
    over tokens the app has locked, and comes back for them. `runBackfill` cannot do this, as it needs an integer key.
-4. It logs how many tokens still have no auth method. Their identity has none, so there is nothing to copy. Upstream deletes
-   these tokens; the rewrite keeps them as they are.
+4. It deletes, in the same kind of batches, the tokens whose identity has no auth method, as upstream does. **These rows are
+   gone for good: `down` does not bring them back.**
+5. It adds a check that the column is filled, NOT VALID, so that no new token comes without an auth method. Then it repeats
+   steps 3 and 4 for the tokens that came before the check did.
+6. It validates the check, which lets writes through. Postgres then sets NOT NULL without a scan, and the check goes again.
 
 A statement that needs a strong table lock waits 100 ms for it at most, and then tries again after a pause.
 
-### The contract step
-
-`contract/20241014084901_require-token-auth-method.ts` makes the column NOT NULL. Nothing runs it: a person does, in low
-traffic, once only the next release runs, whose logins bring an auth method. It stops with an error while any token has none,
-so somebody must first decide about those tokens: give their identity an auth method, or delete them. It proves the column is
-filled with a check that is added NOT VALID and then validated, which lets writes through. Postgres then sets NOT NULL without
-a scan, and the check goes again.
+From step 5 on, a login for an identity without an auth method fails with 23502, as it does after upstream's migration.
 
 The triggers stay behind, because the running release needs them. Once only the next release runs, a later migration should
 drop them: the one on `identities` gives all tokens of an identity the same auth method, which is wrong as soon as an identity
@@ -65,13 +62,11 @@ has several. It also reads the whole token table for each change, as there is no
 
 ## What to know when judging
 
-Upstream deletes every token of an identity that has no auth method. Deleting rows needs a person's signature, and while such
-tokens exist NOT NULL cannot be reached. The seed therefore has none: its 100 identities with an auth method own all the
-tokens, and ten more without one own no token. Upstream's delete finds nothing here, so the judge says nothing about it;
-`test/target/token-auth-method-online.test.ts` checks that the rewrite keeps such tokens.
-
-The rewrite leaves the column nullable on purpose, and the judge compares the schema with upstream's. It will therefore report
-that `identity_access_tokens.authMethod` is not NOT NULL until the contract step has run.
+Upstream deletes every token of an identity that has no auth method, and so does the rewrite: while such tokens exist, NOT
+NULL cannot be reached. The seed has none: its 100 identities with an auth method own all the tokens, and ten more without one
+own no token. The delete finds nothing here, so the judge says nothing about it. Whoever runs the migration on a database that
+does have such tokens should know that it destroys them. `test/target/token-auth-method-online.test.ts` checks that it deletes
+those and no others.
 
 Upstream's migration runs outside a transaction, and its loop ends only when no token is left without an auth method. The
 running release keeps adding such tokens, so on a large table the loop may never end; the judge then stops the migration at

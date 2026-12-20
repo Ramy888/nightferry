@@ -1,10 +1,10 @@
-import { knex, type Knex } from "knex";
 import type { Client } from "pg";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { startWriters } from "../../src/rehearsal/writers.ts";
 import { migrateTo } from "../../target/migrate.ts";
 import { idOf } from "../../target/seeding.ts";
-import * as contract from "../../target/token-auth-method/contract/20241014084901_require-token-auth-method.ts";
+import { insertInto } from "../../target/statements.ts";
+import { TableName } from "../../target/tables.ts";
 import { IDENTITIES } from "../../target/token-auth-method/seed.ts";
 import { tokenAuthMethod } from "../../target/token-auth-method/target.ts";
 import { waitUntil, waitUntilBlocked } from "../rehearsal/support.ts";
@@ -52,19 +52,12 @@ async function shape(client: Client) {
   return { nullable: column.rows[0]?.nullable, checks: checks.rowCount, triggers: triggers.rowCount, functions: functions.rowCount };
 }
 
-const DONE = { nullable: true, checks: 0, triggers: 2, functions: 2 };
-const CONTRACTED = { ...DONE, nullable: false };
+const DONE = { nullable: false, checks: 0, triggers: 2, functions: 2 };
 
-/** Makes knex run the migration again, as it does after an interruption. */
-const forget = (client: Client) => client.query("DELETE FROM knex_migrations WHERE name = $1", [`${migration}.ts`]);
-
-async function runContract(step: (db: Knex) => Promise<void>): Promise<void> {
-  const db = knex({ client: "pg", connection: url });
-  try {
-    await step(db);
-  } finally {
-    await db.destroy();
-  }
+/** Takes the finished migration back to before NOT NULL, as if it had been interrupted there, so that knex runs it again. */
+async function interrupt(client: Client): Promise<void> {
+  await client.query("DELETE FROM knex_migrations WHERE name = $1", [`${migration}.ts`]);
+  await client.query(`ALTER TABLE identity_access_tokens ALTER COLUMN "authMethod" DROP NOT NULL`);
 }
 
 beforeEach(async () => {
@@ -98,7 +91,7 @@ describe("the rewritten token-auth-method migration", () => {
     });
   });
 
-  it("keeps and reports the tokens of identities without an auth method, which can still log in", async () => {
+  it("deletes the tokens of identities without an auth method in batches, and no others", async () => {
     const log = vi.spyOn(console, "log");
     await withClient(url, async (client) => {
       await client.query(
@@ -110,10 +103,30 @@ describe("the rewritten token-auth-method migration", () => {
       log.mockRestore();
 
       expect(lines).toContain(`Batch 3: updated 500 access tokens <> Total updated: ${ROWS}`);
-      expect(lines).toContain("1500 access tokens have no auth method, because their identity has none");
-      await login(client, UNCONFIGURED, "unconfigured");
-      expect(await count(client, `name = 'unconfigured' AND "authMethod" IS NULL`)).toBe(1501);
-      expect(await count(client, `"authMethod" IS NOT NULL`)).toBe(ROWS);
+      expect(lines).toContain("Batch 2: deleted 500 access tokens <> Total deleted: 1500");
+      expect(await shape(client)).toEqual(DONE);
+      expect(await count(client, "name = 'unconfigured'")).toBe(0);
+      expect(await count(client, "true")).toBe(ROWS);
+    });
+  });
+
+  it("completes while an identity without an auth method keeps logging in, which is refused from then on", async () => {
+    const unconfigured = insertInto("unconfigured", TableName.IdentityAccessToken, () => ({ identityId: UNCONFIGURED }));
+    const writers = await startWriters({ url, statements: [...oldWriters, unconfigured], pauseMs: 2 });
+    try {
+      await writers.settle();
+      await migrate();
+    } finally {
+      await writers.stop();
+    }
+    const stats = await writers.stop();
+
+    expect(stats["unconfigured"]!.successes).toBeGreaterThan(0);
+    expect(oldWriters.map(({ name }) => stats[name]!.errors)).toEqual(oldWriters.map(() => ({})));
+    await withClient(url, async (client) => {
+      expect(await shape(client)).toEqual(DONE);
+      expect(await count(client, `"identityId" = '${UNCONFIGURED}'`)).toBe(0);
+      await expect(login(client, UNCONFIGURED, "refused")).rejects.toMatchObject({ code: "23502" });
     });
   });
 
@@ -158,7 +171,7 @@ describe("the rewritten token-auth-method migration", () => {
     await migrate();
     await withClient(url, async (client) => {
       // As if the run had stopped with some batches still to do.
-      await forget(client);
+      await interrupt(client);
       await client.query(`UPDATE identity_access_tokens SET "authMethod" = NULL WHERE "accessTokenNumUses" < 20`);
       // A row that is written again moves to another ctid.
       const { rowCount: filledBefore } = await client.query(
@@ -173,10 +186,9 @@ describe("the rewritten token-auth-method migration", () => {
       await migrate();
 
       expect(await shape(client)).toEqual(DONE);
-      expect(await count(client, `"authMethod" IS NULL`)).toBe(1);
-      expect(await methodOf(client, "without")).toBeNull();
+      expect(await methodOf(client, "without")).toBeUndefined();
       expect(await methodOf(client, "with")).toBe("universal-auth");
-      expect(await count(client, "true")).toBe(ROWS + 2);
+      expect(await count(client, "true")).toBe(ROWS + 1);
       const untouched = await client.query(
         "SELECT 1 FROM filled_before AS was JOIN identity_access_tokens AS token ON token.id = was.id AND token.ctid = was.place",
       );
@@ -188,7 +200,7 @@ describe("the rewritten token-auth-method migration", () => {
     await migrate();
     await withClient(url, (holder) =>
       withClient(url, async (client) => {
-        await forget(client);
+        await interrupt(client);
         await client.query(`UPDATE identity_access_tokens SET "authMethod" = NULL`);
         await holder.query("BEGIN");
         await holder.query("SELECT 1 FROM identity_access_tokens WHERE id = $1 FOR UPDATE", [idOf("token", 1)]);
@@ -197,33 +209,32 @@ describe("the rewritten token-auth-method migration", () => {
         await holder.query("COMMIT");
         await migrating;
 
+        expect(await shape(client)).toEqual(DONE);
         expect(await count(client, `"authMethod" IS NULL`)).toBe(0);
+        expect(await count(client, "true")).toBe(ROWS);
       }),
     );
   });
 
-  it("has a contract step that stops before NOT NULL when a token is left without an auth method, and completes when run again", async () => {
+  it("completes after a run that stopped between adding the check and validating it", async () => {
+    await migrate();
     await withClient(url, async (client) => {
-      await login(client, UNCONFIGURED, "stuck");
-      await migrate();
-
-      await expect(runContract(contract.up)).rejects.toThrow("1 access tokens have no auth method");
-      expect(await shape(client)).toEqual(DONE);
-
+      await interrupt(client);
+      await login(client, UNCONFIGURED, "configured late");
+      await login(client, idOf("identity", IDENTITIES + 2), "never configured");
       await setIdentity(client, UNCONFIGURED, "aws-auth");
-      expect(await methodOf(client, "stuck")).toBe("aws-auth");
-      // As if the contract step had stopped between adding the check and validating it.
+      expect(await methodOf(client, "configured late")).toBe("aws-auth");
       await client.query(
         `ALTER TABLE identity_access_tokens ADD CONSTRAINT identity_access_tokens_auth_method_filled
          CHECK ("authMethod" IS NOT NULL) NOT VALID`,
       );
-      await runContract(contract.up);
-      expect(await shape(client)).toEqual(CONTRACTED);
-      await login(client, CONFIGURED, "contracted");
-      expect(await methodOf(client, "contracted")).toBe("universal-auth");
+      await migrate();
 
-      await runContract(contract.down);
       expect(await shape(client)).toEqual(DONE);
+      expect(await methodOf(client, "configured late")).toBe("aws-auth");
+      expect(await methodOf(client, "never configured")).toBeUndefined();
+      await login(client, CONFIGURED, "after");
+      expect(await methodOf(client, "after")).toBe("universal-auth");
     });
   });
 
