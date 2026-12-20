@@ -53,7 +53,7 @@ const followIdentities = (knex: Knex): Promise<void> =>
 
 interface Batch {
   changed: number;
-  /** The highest id in the batch; null when there was nothing left to change. */
+  /** Where in the table the batch ended; null when no token without an auth method was left to read. */
   last: string | null;
 }
 
@@ -62,49 +62,56 @@ interface Sweep {
   sql: string;
 }
 
-/** Changes one page of the tokens without an auth method. `owner` says which identities they belong to. */
+/**
+ * Changes one page of the tokens without an auth method. `owner` says which identities they belong to.
+ * The page is read without a lock: locking a token the app has just updated would give its new place, at the end of the table.
+ * ARRAY reads all of it before the first token is locked, as the last page is only complete at the end of the table.
+ */
 const batchSql = (owner: string, change: string): string => `
   WITH page AS MATERIALIZED (
+    SELECT ctid AS place, "id" FROM ${TOKENS}
+    WHERE ctid > ?::tid AND "authMethod" IS NULL LIMIT ${BATCH_SIZE}
+  ), locked AS MATERIALIZED (
     SELECT token."id", identity."authMethod"
     FROM ${TOKENS} AS token
     JOIN ${IDENTITIES} AS identity ON identity."id" = token."identityId"
-    WHERE token."id" > ? AND token."authMethod" IS NULL AND ${owner}
-    ORDER BY token."id" LIMIT ${BATCH_SIZE}
+    WHERE token."id" = ANY (ARRAY(SELECT "id" FROM page)) AND token."authMethod" IS NULL AND ${owner}
     FOR UPDATE OF token SKIP LOCKED
   ), changed AS (
-    ${change} WHERE token."id" = page."id" RETURNING token."id"
+    ${change} WHERE token."id" = locked."id" RETURNING 1
   )
-  SELECT count(*)::int AS changed, max("id") AS last FROM changed`;
+  SELECT (SELECT count(*) FROM changed)::int AS changed, (SELECT max(place) FROM page)::text AS last`;
 
 const FILL: Sweep = {
   verb: "updated",
   sql: batchSql(
     `identity."authMethod" IS NOT NULL`,
-    `UPDATE ${TOKENS} AS token SET "authMethod" = page."authMethod" FROM page`,
+    `UPDATE ${TOKENS} AS token SET "authMethod" = locked."authMethod" FROM locked`,
   ),
 };
 
 // ! As upstream does: the access tokens of an identity without an auth method are deleted.
 const DELETE_UNCONFIGURED: Sweep = {
   verb: "deleted",
-  sql: batchSql(`identity."authMethod" IS NULL`, `DELETE FROM ${TOKENS} AS token USING page`),
+  sql: batchSql(`identity."authMethod" IS NULL`, `DELETE FROM ${TOKENS} AS token USING locked`),
 };
 
 const runBatch = (knex: Knex, sql: string, after: string): Promise<Batch> =>
   inTransaction(knex, async (trx) => {
     await setLockTimeout(trx, BATCH_LOCK_TIMEOUT_MS);
-    // The new column has no statistics yet. Without this, Postgres may read and sort the whole table for every batch.
-    await trx.raw("SET LOCAL enable_sort = off");
+    // Otherwise Postgres may read the whole table for every batch, instead of going on from where the last one ended.
+    await trx.raw("SET LOCAL enable_seqscan = off");
     const { rows } = await trx.raw<{ rows: [Batch] }>(sql, [after]);
     return rows[0];
   });
 
-// `runBackfill` needs an integer key, and these ids are text. A batch starts after the last one, so that it does not read
-// again what this run has changed.
+// `runBackfill` needs an integer key, and these ids are text. They are also random: batches in their order would write all
+// over the table, each page many times, and the app's writes would wait for the disk. So the order is that of the table.
 async function sweep(knex: Knex, { verb, sql }: Sweep): Promise<void> {
   let batches = 0;
   let total = 0;
-  for (let batch = await runBatch(knex, sql, ""); batch.last !== null; batch = await runBatch(knex, sql, batch.last)) {
+  for (let batch = await runBatch(knex, sql, "(0,0)"); batch.last !== null; batch = await runBatch(knex, sql, batch.last)) {
+    if (batch.changed === 0) continue;
     batches += 1;
     total += batch.changed;
     console.log(`Batch ${batches}: ${verb} ${batch.changed} access tokens <> Total ${verb}: ${total}`);

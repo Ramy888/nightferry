@@ -43,16 +43,22 @@ It delivers upstream's column, NOT NULL as upstream leaves it, plus two triggers
    logins of the running release do.
 2. A trigger on `identities` passes a changed `authMethod` on to the identity's tokens. It does not pass on a null: the column
    ends NOT NULL, so that would make the app's own update fail.
-3. It fills the tokens in batches of 1,000, in the order of their ids, each in a short transaction. A batch takes only tokens
-   without an auth method whose identity has one, so a run after an interruption goes on with those that are left. It passes
-   over tokens the app has locked, and comes back for them. `runBackfill` cannot do this, as it needs an integer key.
+3. It fills the tokens in batches of 1,000, in the order the table stores them, each in a short transaction. The ids are
+   random, so batches in their order would write each page of the table many times, and logins would wait for the disk. A batch
+   takes only tokens without an auth method whose identity has one, so a run after an interruption goes on with those that are
+   left. It passes over tokens the app has locked, and comes back for them. `runBackfill` cannot do this, as it needs an
+   integer key.
 4. It deletes, in the same kind of batches, the tokens whose identity has no auth method, as upstream does. **These rows are
    gone for good: `down` does not bring them back.**
 5. It adds a check that the column is filled, NOT VALID, so that no new token comes without an auth method. Then it repeats
    steps 3 and 4 for the tokens that came before the check did.
 6. It validates the check, which lets writes through. Postgres then sets NOT NULL without a scan, and the check goes again.
 
-A statement that needs a strong table lock waits 100 ms for it at most, and then tries again after a pause.
+A statement that needs a strong table lock waits 50 ms for it at most, and then tries again after a pause. Its transaction
+commits without waiting for the disk, so that a slow disk does not keep the table locked.
+
+The column has no default. A login that names no auth method would get the default instead of its identity's, and the trigger
+could not tell that from an auth method the next release chose.
 
 From step 5 on, a login for an identity without an auth method fails with 23502, as it does after upstream's migration.
 

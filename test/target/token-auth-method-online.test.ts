@@ -256,6 +256,27 @@ describe("the rewritten token-auth-method migration", () => {
     );
   });
 
+  it("waits only briefly for a table lock, and does not hold one until the disk has the log", async () => {
+    await withClient(url, async (client) => {
+      await client.query("CREATE TABLE ddl_settings (tag text, log_wait text, lock_wait text)");
+      await client.query(`
+        CREATE FUNCTION record_settings() RETURNS event_trigger LANGUAGE plpgsql AS $$
+        BEGIN
+          INSERT INTO ddl_settings VALUES (tg_tag, current_setting('synchronous_commit'), current_setting('lock_timeout'));
+        END $$`);
+      await client.query(`
+        CREATE EVENT TRIGGER record_settings ON ddl_command_end WHEN TAG IN ('ALTER TABLE', 'CREATE TRIGGER')
+        EXECUTE FUNCTION record_settings()`);
+      await migrate();
+
+      const { rows } = await client.query("SELECT DISTINCT tag, log_wait, lock_wait FROM ddl_settings ORDER BY tag");
+      expect(rows).toEqual([
+        { tag: "ALTER TABLE", log_wait: "off", lock_wait: "50ms" },
+        { tag: "CREATE TRIGGER", log_wait: "off", lock_wait: "50ms" },
+      ]);
+    });
+  });
+
   it("rolls back to the base and leaves the identities alone", async () => {
     await migrate();
     await rollBackTo(url, migrations, before);

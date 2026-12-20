@@ -3,7 +3,7 @@ import type { Knex } from "knex";
 import { defaultSleep, errorCode } from "../../src/rehearsal/db.ts";
 
 // Writes queue behind a table lock that waits, so it gives up soon and tries again.
-const TABLE_LOCK_TIMEOUT_MS = 100;
+const TABLE_LOCK_TIMEOUT_MS = 50;
 // Longer than Postgres's deadlock_timeout, after which a waiting session makes an autovacuum give way.
 const MAINTENANCE_LOCK_TIMEOUT_MS = 10_000;
 
@@ -31,6 +31,9 @@ export async function inTransaction<T>(knex: Knex, work: (trx: Knex.Transaction)
  */
 export const changeTable = (knex: Knex, table: string, change: (trx: Knex.Transaction) => Promise<void>): Promise<void> =>
   inTransaction(knex, async (trx) => {
+    // Otherwise the commit keeps the table locked until the disk has the log. A crash can only undo steps that a new run
+    // repeats: Knex records the migration in a later commit, which does wait, and so for everything before it.
+    await trx.raw("SET LOCAL synchronous_commit = off");
     await setLockTimeout(trx, MAINTENANCE_LOCK_TIMEOUT_MS);
     await trx.raw(`LOCK TABLE "${table}" IN SHARE UPDATE EXCLUSIVE MODE`);
     await setLockTimeout(trx, TABLE_LOCK_TIMEOUT_MS);
