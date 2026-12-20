@@ -17,7 +17,7 @@ the templates. The one that shipped gives the certificates the two columns too, 
 
 ## What was adapted
 
-- `migrations/20240910070128_add-pki-key-usages.ts` is upstream's word for word, apart from its imports. `certificate-types.ts`
+- `migrations/20240910070128_add-pki-key-usages.ts` is rewritten to run while the app writes; see below. `certificate-types.ts`
   has the two members of upstream's enum that it names, as an object.
 - `writers.ts` holds the SQL Knex produces for upstream's DAL calls, not the services that make them.
 - The sources of September 2024 do not have the service that issues certificates. `issue-certificate` is the call of April 2025,
@@ -37,7 +37,31 @@ What could not be confirmed:
 
 The deletes of templates and certificates: the judge counts rows, and would take them for lost ones.
 
+## What the rewrite changed
+
+The migration adds the same four nullable columns and fills the rows that exist with the same values, but not in one transaction:
+
+1. Each column is added by its own `ALTER TABLE`. Every statement that takes a strong lock gives up after 100 ms and is tried
+   again after a pause, so writes never queue behind it for long.
+2. A trigger on each table, `<table>_keyUsages`, fills either column when a write leaves it empty: `keyUsages` with
+   `digitalSignature` and `keyEncipherment`, `extendedKeyUsages` with an empty list. What a release does store is kept.
+3. The rows from before are filled in the order of their ids, 100 templates or 1,000 certificates to a transaction.
+
+When it is interrupted, run it again: it skips the columns that exist and the rows that are filled.
+
+Three things to know:
+
+- It does not use `runBackfill` from `src/backfill/backfill.ts`, which needs an integer key. These tables have only a uuid.
+- Upstream leaves the usages of a certificate that the running release issues after the migration empty. Here the trigger fills
+  them, so an empty value no longer tells that nothing was stored.
+- The triggers stay. The next release still creates templates without `extendedKeyUsages`, so they can go only once every release
+  stores both columns. There is no `contract/` step, because the migration replaces nothing.
+
+`down` removes the triggers, their function and the four columns, and with the columns the usages stored in them.
+
 ## What to know when judging
+
+This is about upstream's version, which is kept in `test/judge/originals/certificate-key-usages/`.
 
 Every statement runs in one transaction. From its first `ALTER TABLE`, no template can be written, and no certificate that
 names one; from the second, no certificate at all. Two updates then rewrite every certificate, one after the other.
@@ -45,5 +69,5 @@ names one; from the second, no certificate at all. Two updates then rewrite ever
 A certificate being issued holds a lock on `certificates` while its foreign key waits for `certificate_templates`, and the
 migration takes the two in the opposite order. Postgres may therefore end either of them with 40P01.
 
-After the migration the running release still stores no usages with a new certificate. Upstream leaves these empty, so the
-agree queries only ask about rows from before.
+After upstream's migration the running release still stores no usages with a new certificate. Upstream leaves these empty, so
+the agree queries only ask about rows from before.

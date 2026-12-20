@@ -1,8 +1,13 @@
 import type { Knex } from "knex";
-import { afterAll, beforeAll, describe, it } from "vitest";
+import type { Client } from "pg";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { WriteStatement } from "../../src/rehearsal/writers.ts";
 import { certificateKeyUsages } from "../../target/certificate-key-usages/target.ts";
+import { migrateTo } from "../../target/migrate.ts";
+import { waitUntilBlocked } from "../rehearsal/support.ts";
 import { EARLY_COLUMNS, insert, revoke, updateById } from "./certificate-queries.ts";
 import { sliceChecks } from "./slice-contract.ts";
+import { dropTargetDatabase, freshDatabase, PREFIX, rollBackTo, withClient } from "./support.ts";
 
 const TEMPLATE = ["caId", "pkiCollectionId", "commonName", "subjectAlternativeName", "name", "ttl"];
 const ISSUED = [...EARLY_COLUMNS, "caId", "caCertId", "certificateTemplateId"];
@@ -43,4 +48,89 @@ describe("certificate-key-usages", () => {
   beforeAll(prepare);
   afterAll(cleanUp);
   for (const { name, check } of checks) it(name, check);
+});
+
+describe("the rewritten certificate-key-usages migration", () => {
+  const DATABASE = `${PREFIX}certificate_key_usages_live`;
+  const { migrations, before, oldWriters, newWriters, seed } = certificateKeyUsages;
+  const DEFAULTS = { keyUsages: ["digitalSignature", "keyEncipherment"], extendedKeyUsages: [] };
+  let url: string;
+
+  beforeAll(async () => {
+    url = await freshDatabase(DATABASE);
+    await migrateTo(url, migrations, before);
+    await seed(url, 2500);
+  });
+  afterAll(() => dropTargetDatabase(DATABASE));
+
+  const query = async (sql: string): Promise<Record<string, unknown>[]> => (await withClient(url, (client) => client.query(sql))).rows;
+
+  const send = async (client: Client, writers: WriteStatement[], name: string, n: number) => {
+    const { sql, params } = writers.find((writer) => writer.name === name)!;
+    return (await client.query(sql, params!(n))).rows[0];
+  };
+
+  const emptyRows = (table: string) =>
+    query(`SELECT count(*)::int AS n FROM ${table} WHERE "keyUsages" IS NULL OR "extendedKeyUsages" IS NULL`);
+
+  it("keeps the batches from before a failure, and finishes when it is run again", async () => {
+    await query(`
+      CREATE FUNCTION refuse() RETURNS TRIGGER AS $$ BEGIN RAISE EXCEPTION 'refused'; END; $$ LANGUAGE plpgsql;
+      DO $$ BEGIN EXECUTE format(
+        'CREATE TRIGGER refuse_last BEFORE UPDATE ON certificates FOR EACH ROW WHEN (OLD.id = %L) EXECUTE FUNCTION refuse()',
+        (SELECT id FROM certificates ORDER BY id DESC LIMIT 1)
+      ); END $$`);
+    await expect(migrateTo(url, migrations, "latest")).rejects.toThrow("refused");
+    expect(await emptyRows("certificate_templates")).toEqual([{ n: 0 }]);
+    expect(await emptyRows("certificates")).toEqual([{ n: 500 }]);
+
+    await query(`
+      DROP FUNCTION refuse() CASCADE;
+      UPDATE certificates SET "keyUsages" = '{cRLSign}' WHERE "commonName" = 'api-1.example.com'`);
+    await migrateTo(url, migrations, "latest");
+    expect(await emptyRows("certificates")).toEqual([{ n: 0 }]);
+    expect(await query(`SELECT "commonName" FROM certificates WHERE "keyUsages" = '{cRLSign}'`)).toEqual([
+      { commonName: "api-1.example.com" },
+    ]);
+  });
+
+  it("fills what a release does not store, and keeps what it does", () =>
+    withClient(url, async (client) => {
+      for (const name of ["create-template", "update-template", "issue-certificate", "revoke-certificate"]) {
+        expect(await send(client, oldWriters, name, 9), name).toMatchObject(name === "revoke-certificate" ? { status: "revoked" } : DEFAULTS);
+      }
+      expect(await send(client, newWriters, "create-template", 10)).toMatchObject(DEFAULTS);
+      expect(await send(client, newWriters, "issue-certificate", 10)).toMatchObject({ ...DEFAULTS, extendedKeyUsages: ["serverAuth"] });
+    }));
+
+  it("rolls back to a schema that the running release can write to", async () => {
+    await rollBackTo(url, migrations, before);
+    expect(await query(`SELECT table_name FROM information_schema.columns WHERE column_name IN ('keyUsages', 'extendedKeyUsages')`)).toEqual([]);
+    expect(await query("SELECT proname FROM pg_proc WHERE proname = 'fill_key_usages'")).toEqual([]);
+    const issued = await withClient(url, (client) => send(client, oldWriters, "issue-certificate", 11));
+    expect(issued).toMatchObject({ commonName: "issued-11.example.com" });
+  });
+
+  it("lets writes through while a long transaction keeps it from its lock", async () => {
+    let finished = false;
+    const migration = await withClient(url, async (holder) => {
+      await holder.query("BEGIN");
+      await holder.query("LOCK TABLE certificates IN ROW EXCLUSIVE MODE");
+      const running = migrateTo(url, migrations, "latest").finally(() => {
+        finished = true;
+      });
+      // Awaited only after the lock is released, so a failure before that must not count as unhandled.
+      running.catch(() => undefined);
+      await waitUntilBlocked(url, 10);
+      await withClient(url, async (client) => {
+        await client.query("SET statement_timeout = '2s'");
+        await send(client, oldWriters, "issue-certificate", 12);
+      });
+      expect(finished).toBe(false);
+      await holder.query("COMMIT");
+      return { running };
+    });
+    await migration.running;
+    expect(await emptyRows("certificates")).toEqual([{ n: 0 }]);
+  });
 });
