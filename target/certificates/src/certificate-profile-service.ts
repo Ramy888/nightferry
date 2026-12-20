@@ -13,7 +13,7 @@ export const createApiConfig = async (
   const created = await apiEnrollmentConfigDAL.create(
     {
       autoRenew: apiConfig.autoRenew,
-      autoRenewDays: apiConfig.autoRenewDays
+      renewBeforeDays: apiConfig.renewBeforeDays
     },
     tx
   );
@@ -32,7 +32,7 @@ export const updateApiConfig = async (
       existingProfile.apiConfigId,
       {
         autoRenew: apiConfig.autoRenew,
-        autoRenewDays: apiConfig.autoRenewDays
+        renewBeforeDays: apiConfig.renewBeforeDays
       },
       tx
     );
