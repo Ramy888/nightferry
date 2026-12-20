@@ -103,6 +103,22 @@ describe("the originals of the new targets", () => {
     expect(reasons).not.toContainEqual(expect.stringMatching(/ lost \d+ rows?/));
   });
 
+  // A deadlock with a writer can end either of these two migrations. Then it is the next release that cannot write.
+  it("certificate-policy-rename hurts: only one release finds the table it writes to", async () => {
+    const { verdict, reasons } = await judge("certificate-policy-rename");
+    expect(verdict).toBe("hurts");
+    expect(reasons).toContainEqual(expect.stringMatching(/^create-policy (of the next release )?failed \d+ times? with 42P01 /));
+  });
+
+  it("certificate-ca-version hurts: the running release cannot issue without naming the authority's certificate", async () => {
+    const { verdict, reasons } = await judge("certificate-ca-version");
+    expect(verdict).toBe("hurts");
+    expect(reasons).toContainEqual(
+      expect.stringMatching(/^issue-certificate (failed \d+ times? with 23502|of the next release failed \d+ times? with 42703) /),
+    );
+  });
+
+  // Not here: certificate-key-usages and user-email-case, which may deadlock with a writer, as their READMEs say.
   it.each([
     "certificate-order-id",
     "secret-version-redaction",
@@ -110,6 +126,12 @@ describe("the originals of the new targets", () => {
     "token-sub-organization",
     "certificate-request-index",
     "secret-version-folder-index",
+    "certificate-expiry-index",
+    "certificate-null-usages",
+    "folder-index",
+    "metadata-certificate",
+    "secret-indexes",
+    "token-indexes",
   ])("%s breaks no write of either release", async (name) => {
     const result = await judge(name);
     const [run] = result.runs;

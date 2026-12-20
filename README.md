@@ -51,10 +51,10 @@ npm run night -- --night d21 --targets certificates,event-outbox
 | Option | Meaning |
 | --- | --- |
 | `--night` | The night's name, 1 to 12 of a-z and 0-9 |
-| `--targets` | One or more of [the ten](#the-ten-migrations), separated by commas |
+| `--targets` | One or more of [the twenty](#the-twenty-migrations), separated by commas |
 | `--merge` | Merge what passed. Off by default: the pull request then waits for you |
 | `--base <ref>` | Where the branches start; `origin/main` by default |
-| `--rows N` | Rows to seed each copy with, at least 1000; 1,000,000 by default |
+| `--rows N` | Rows to seed each copy with, at least 1000; 1,000,000 by default, 100,000 for `certificate-policy-rename` |
 
 These go in the environment or in `.env`, which git ignores:
 
@@ -124,28 +124,38 @@ A model that is busy or out of reach is asked again for about ten minutes before
 - **Merge anything but what was judged.** The merge names the exact commit and is refused if the branch has moved. Pushes are never forced ([`repo.ts`](src/crew/repo.ts)).
 - **Destroy data.** The judge refuses a rewrite that drops part of the schema or loses rows ([`decide.ts`](src/judge/decide.ts)). A destructive step is only written down, in the target's `contract/` folder, and the report lists it for a person to sign ([`contract.ts`](src/crew/contract.ts)). Nothing runs it.
 
-## The ten migrations
+## The twenty migrations
 
 | Target | Upstream's migration | What it does |
 | --- | --- | --- |
 | [`event-outbox`](target/event-outbox/README.md) | `20261119230000_event-outbox-require-event-id` | Fills `eventId`, makes it required, drops `idempotencyKey` |
 | [`certificates`](target/certificates/README.md) | `20251021112356_add-certificate-auto-renewal` | Renames a column; adds renewal columns, foreign keys and indexes |
+| [`certificate-ca-version`](target/certificate-ca-version/README.md) | `20240802181855_ca-cert-version` | Lets an authority renew its certificate; every issued certificate names the one that signed it |
+| [`certificate-expiry-index`](target/certificate-expiry-index/README.md) | `20260316124623_certificate-cleanup` | Adds an index on the expiry date and a table of clean-up settings |
+| [`certificate-key-usages`](target/certificate-key-usages/README.md) | `20240910070128_add-pki-key-usages` | Records on templates and certificates what a key may be used for; updates every certificate twice |
+| [`certificate-null-usages`](target/certificate-null-usages/README.md) | `20260831165247_certificates-remove-null-extended-key-usages` | Takes empty elements out of the lists of extended key usages |
 | [`certificate-order-id`](target/certificate-order-id/README.md) | `20260824173418_add-certificate-order-id` | Gives every certificate an order, shared along a chain of renewals |
+| [`certificate-policy-rename`](target/certificate-policy-rename/README.md) | `20260112182952_rename-certificate-template-to-certificate-policy` | Renames the table of templates to policies, and the column that names one |
 | [`certificate-project`](target/certificate-project/README.md) | `20250429203304_certificates-ca-relation-removal` | Ties certificates to a project; makes the authority optional |
 | [`certificate-request-index`](target/certificate-request-index/README.md) | `20260608123213_add-certificate-requests-certificate-id-index` | Adds five indexes on two tables |
+| [`folder-index`](target/folder-index/README.md) | `20250319134021_recursive-folder-index` | Adds an index on a folder's parent and name |
+| [`metadata-certificate`](target/metadata-certificate/README.md) | `20260227211617_add-certificate-to-resource-metadata` | Lets certificates and their requests have metadata, with two foreign keys and two indexes |
+| [`secret-indexes`](target/secret-indexes/README.md) | `20240522225402_secrets-index-on-folder-id-user-id` | Adds an index on a secret's folder and user |
 | [`secret-version-actor`](target/secret-version-actor/README.md) | `20250305131152_add-actor-id-to-secret-versions-v2` | Records who wrote each version, with two foreign keys |
 | [`secret-version-folder-index`](target/secret-version-folder-index/README.md) | `20241213122320_add-index-for-secret-version-v2-folder` | Adds an index on the folder |
 | [`secret-version-redaction`](target/secret-version-redaction/README.md) | `20260205204147_redact-secret-version-values` | Adds redaction columns, two foreign keys and an index |
 | [`token-auth-method`](target/token-auth-method/README.md) | `20241014084900_identity-multiple-auth-methods` | Records on each token how its identity logged in; deletes the tokens of identities without a login method |
+| [`token-indexes`](target/token-indexes/README.md) | `20250710022434_add-index-for-access-token` | Adds two indexes; upstream took out `CONCURRENTLY` before it shipped |
 | [`token-sub-organization`](target/token-sub-organization/README.md) | `20251127192155_adds-sub-organization-id-to-identity-access-tokens` | Ties a token to a sub-organization, with a foreign key |
+| [`user-email-case`](target/user-email-case/README.md) | `20250430174352_email-case-change` | Puts emails and usernames in lower case; adds an index on the lower-case username |
 
-All ten come from [Infisical](https://github.com/Infisical/infisical), from outside its `ee/` folders, under the MIT licence ([copy](target/certificates/LICENSE)). Each is a slice of that project's schema and code, filled with made-up rows; none of its users' data is here. The targets' READMEs name the commits, what was adapted, and what could not be confirmed about the real schema.
+All twenty come from [Infisical](https://github.com/Infisical/infisical), from outside its `ee/` folders, under the MIT licence ([copy](target/certificates/LICENSE)). Each is a slice of that project's schema and code, filled with made-up rows; none of its users' data is here. The targets' READMEs name the commits, what was adapted, and what could not be confirmed about the real schema.
 
 ## Limits
 
 - Postgres only.
-- It works on these ten targets, which were prepared for it: a seed, the app's writes and the checks were made separately for each. It cannot be pointed at any repository yet.
-- Only `certificates` and `event-outbox` have application code of their own. The other eight are rehearsed by their migration and the app's SQL statements alone.
+- It works on these twenty targets, which were prepared for it: a seed, the app's writes and the checks were made separately for each. It cannot be pointed at any repository yet.
+- Only `certificates` and `event-outbox` have application code of their own. The other eighteen are rehearsed by their migration and the app's SQL statements alone.
 - The copies are production-sized in rows, not copies of production: made-up data, on your hardware, with a few writers. A migration judged safe here is not proven safe on another database. For example, `certificate_requests` is partitioned upstream and a plain table here.
 - The migrations of a night are handled one after another.
 - It is tied to GitHub and SonarQube Cloud. The project's results must be readable without a token, and the analysis itself runs in [CI](.github/workflows/ci.yml).

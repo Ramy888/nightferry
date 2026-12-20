@@ -16,6 +16,16 @@ describe("targets", () => {
       "token-sub-organization",
       "certificate-request-index",
       "secret-version-folder-index",
+      "certificate-ca-version",
+      "certificate-expiry-index",
+      "certificate-key-usages",
+      "certificate-null-usages",
+      "certificate-policy-rename",
+      "folder-index",
+      "metadata-certificate",
+      "secret-indexes",
+      "token-indexes",
+      "user-email-case",
     ]);
   });
 });
