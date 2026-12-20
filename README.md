@@ -102,7 +102,7 @@ npm run report -- --night d21
 
 An original that is safe as it is needs no rewrite, and the later stages have nothing to do.
 
-The [judge](src/judge/decide.ts) measures three runs by default, each on a fresh copy. It calls a migration safe only when nothing speaks against it: no failed or lost write, no lost row, no missing or destroyed part of the schema, and a longest blocked write (median of the runs) within 250 ms or three times the baseline, whichever is more. The app's present and next release also write side by side after the migration.
+The [judge](src/judge/decide.ts) measures three runs by default, each on a fresh copy. It calls a migration safe only when nothing speaks against it: no failed or lost write, no lost row, no missing or destroyed part of the schema, and a longest blocked write (median of the runs) within 250 ms or three times the baseline, whichever is more. The app's present and next release also write side by side after the migration. A migration still running after five minutes is stopped and judged to hurt, without further runs under load.
 
 The [models](src/crew/models.ts), in fallback order:
 

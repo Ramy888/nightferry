@@ -17,7 +17,7 @@ export interface AfterMigration {
 }
 
 export interface RunResult extends Omit<RehearsalResult, "outcome" | "rowCheck">, AfterMigration {
-  /** A migration that failed outside SQL has no SQLSTATE. */
+  /** A migration that failed outside SQL, or was stopped at the limit, has no SQLSTATE. */
   outcome: { status: "completed" } | { status: "failed"; sqlstate?: string; message: string };
   /** Rows the writers are known to have added per table. */
   inserted: Record<string, number>;

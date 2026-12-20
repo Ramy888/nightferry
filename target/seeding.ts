@@ -24,7 +24,11 @@ export async function fill(url: string, statements: [sql: string, rows: number][
   const client = await connect(url);
   try {
     await client.query("BEGIN");
-    for (const [sql, rows] of statements) await client.query(sql, [rows]);
+    for (const [index, [sql, rows]] of statements.entries()) {
+      // Without statistics Postgres takes the tables just filled for empty and joins them with a nested loop.
+      if (index > 0) await client.query("ANALYZE");
+      await client.query(sql, [rows]);
+    }
     await client.query("COMMIT");
     await client.query("VACUUM ANALYZE");
   } catch (error) {

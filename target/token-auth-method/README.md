@@ -40,7 +40,9 @@ may do it at night, and while such tokens exist NOT NULL cannot be reached. The 
 with an auth method own all the tokens, and ten more without one own no token. Upstream's delete finds nothing here. A
 database that does have such tokens needs a person to decide about them before this migration.
 
-Upstream's migration runs outside a transaction. A login of the running release between its last batch and NOT NULL leaves a
-token without an auth method, and then the migration itself fails with 23502. When that happens in every run, the judge runs
-the original once more without writers, only to read the schema a rewrite must deliver. The verdict on the original still
-comes from the runs under load alone.
+Upstream's migration runs outside a transaction, and its loop ends only when no token is left without an auth method. The
+running release keeps adding such tokens, so on a large table the loop may never end; the judge then stops the migration at
+its time limit and makes no further run under load. On a small table the loop does end, but a login between its last batch
+and NOT NULL leaves a token without an auth method, and then the migration itself fails with 23502. When no run completes,
+the judge runs the original once more without writers, only to read the schema a rewrite must deliver. The verdict on the
+original still comes from the runs under load alone.
