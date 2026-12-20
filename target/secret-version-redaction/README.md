@@ -12,9 +12,33 @@ project. They come from Infisical outside any `ee/` folder, at two commits:
 
 ## What was adapted
 
-- `migrations/20260205204147_redact-secret-version-values.ts` is upstream's word for word, apart from its imports.
+- `migrations/20260205204147_redact-secret-version-values.ts` was upstream's word for word, apart from its imports, until it
+  was rewritten to run while the app serves traffic (see below).
 - `writers.ts` holds the SQL Knex produces for upstream's DAL calls, not the services that make them. Where a service leaves
   a column of an insert undefined, Knex writes `DEFAULT`; the writers leave the column out, which stores the same.
+
+## The migration on a running app
+
+Upstream's migration added the four columns, both foreign keys and the index in one `ALTER TABLE`, which held ACCESS
+EXCLUSIVE on `secret_versions_v2` while it built the index and checked the keys: `update-secret-version` waited 268 ms.
+The rewrite delivers the same schema and data in steps that each commit on their own (`config = { transaction: false }`),
+so every step can run again after an interruption:
+
+1. The four columns, in one short `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`. It changes the catalog only: the new columns
+   are nullable, and `isRedacted` has a constant default, which Postgres 11 and later keep in the catalog without writing
+   any row. So existing versions read `false` and no backfill is needed, and `isRedacted` is `NOT NULL` at once. The
+   running release leaves the column out and gets the default.
+2. The index on `parentVersionId`, built `CONCURRENTLY` through `ensureIndex`, which also rebuilds one an interrupted run
+   left invalid.
+3. Each foreign key added `NOT VALID`, then validated in a statement of its own, which lets writes go on.
+
+Every step that takes a strong lock goes through `briefly` in `../certificates/online.ts`: a `lock_timeout` of 100 ms, then
+a pause and another try, so writes never queue long behind it. The names of the index and the keys are the ones Knex gave
+them upstream.
+
+`down` drops the keys and the index but keeps the columns and what the next release wrote in them; the running release
+ignores them. Dropping the columns, which upstream's `down` did, destroys redactions and parents, so it is in
+`contract/20260205204148_drop-secret-version-redaction.ts`, for a person to sign and run once no release uses them.
 
 ## What is this project's own
 
