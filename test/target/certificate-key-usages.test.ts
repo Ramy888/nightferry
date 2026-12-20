@@ -77,30 +77,42 @@ describe("the rewritten certificate-key-usages migration", () => {
     query(`SELECT column_name, column_default, is_nullable FROM information_schema.columns
            WHERE table_name = '${table}' AND column_name IN ('keyUsages', 'extendedKeyUsages') ORDER BY column_name`);
 
-  /** Changes when the table is rewritten, and when any of its rows is. */
-  const storage = (table: string) =>
-    query(`SELECT pg_relation_filenode('${table}') AS file, md5(string_agg(ctid::text || xmin::text, ',' ORDER BY id)) AS rows FROM ${table}`);
-
-  it("leaves a table whole when it fails, and finishes without rewriting a row when it is run again", async () => {
-    const before = await storage("certificates");
-    await query(`
-      CREATE FUNCTION refuse() RETURNS event_trigger AS $$ BEGIN
-        IF EXISTS (SELECT 1 FROM pg_event_trigger_ddl_commands() WHERE object_identity LIKE '% on public.certificates') THEN
-          RAISE EXCEPTION 'refused';
-        END IF;
-      END; $$ LANGUAGE plpgsql;
-      CREATE EVENT TRIGGER refuse_certificates ON ddl_command_end WHEN TAG IN ('CREATE TRIGGER') EXECUTE FUNCTION refuse()`);
+  /** Runs the migration while `refuse` stops it with an error, which is taken away afterwards. */
+  const migrateRefused = async (refuse: string) => {
+    await query(refuse);
     await expect(migrateTo(url, migrations, "latest")).rejects.toThrow("refused");
-    expect(await emptyRows("certificate_templates")).toEqual([{ n: 0 }]);
-    expect(await usageColumns("certificates")).toEqual([]);
+    await query("DROP FUNCTION refuse() CASCADE");
+  };
 
-    await query(`
-      DROP FUNCTION refuse() CASCADE;
-      UPDATE certificate_templates SET "keyUsages" = '{cRLSign}' WHERE name = 'web-1'`);
+  it("can be stopped before its triggers and between its batches, and goes on from there when it is run again", async () => {
+    await migrateRefused(`
+      CREATE FUNCTION refuse() RETURNS event_trigger AS $$ BEGIN RAISE EXCEPTION 'refused'; END; $$ LANGUAGE plpgsql;
+      CREATE EVENT TRIGGER refuse_triggers ON ddl_command_end WHEN TAG IN ('CREATE TRIGGER') EXECUTE FUNCTION refuse()`);
+    expect(await emptyRows("certificates")).toEqual([{ n: 2500 }]);
+    // A release may store one column and not the other while there is no trigger yet.
+    await query(`UPDATE certificate_templates SET "keyUsages" = '{cRLSign}' WHERE name = 'web-1'`);
+
+    await migrateRefused(`
+      CREATE FUNCTION refuse() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'refused'; END; $$ LANGUAGE plpgsql;
+      CREATE TRIGGER refuse_last BEFORE UPDATE ON certificates
+        FOR EACH ROW WHEN (OLD."commonName" = 'api-2500.example.com') EXECUTE FUNCTION refuse()`);
+    const filled = `SELECT id, xmin::text FROM certificates WHERE "keyUsages" IS NOT NULL ORDER BY id`;
+    const before = await query(filled);
+    expect(before.length).toBeGreaterThan(0);
+    expect(before.length).toBeLessThan(2500);
+
     await migrateTo(url, migrations, "latest");
     expect(await emptyRows("certificates")).toEqual([{ n: 0 }]);
-    expect(await storage("certificates")).toEqual(before);
-    expect(await query(`SELECT name FROM certificate_templates WHERE "keyUsages" = '{cRLSign}'`)).toEqual([{ name: "web-1" }]);
+    expect(await query(filled)).toEqual(expect.arrayContaining(before));
+    expect(await query(`SELECT name, "extendedKeyUsages" FROM certificate_templates WHERE "keyUsages" = '{cRLSign}'`)).toEqual([
+      { name: "web-1", extendedKeyUsages: [] },
+    ]);
+  });
+
+  it("fills at most 1000 rows in one transaction", async () => {
+    const batches = await query("SELECT count(*)::int AS n FROM certificates GROUP BY xmin::text");
+    expect(batches.length).toBeGreaterThan(2);
+    expect(Math.max(...batches.map(({ n }) => Number(n)))).toBeLessThanOrEqual(1000);
   });
 
   it("adds the columns nullable and without a default, as upstream does", async () => {
@@ -124,7 +136,7 @@ describe("the rewritten certificate-key-usages migration", () => {
   it("rolls back to a schema that the running release can write to", async () => {
     await rollBackTo(url, migrations, before);
     expect(await query(`SELECT table_name FROM information_schema.columns WHERE column_name IN ('keyUsages', 'extendedKeyUsages')`)).toEqual([]);
-    expect(await query("SELECT proname FROM pg_proc WHERE proname = 'fill_key_usages'")).toEqual([]);
+    expect(await query("SELECT proname FROM pg_proc WHERE proname = 'fill_certificate_key_usages'")).toEqual([]);
     const issued = await withClient(url, (client) => send(client, oldWriters, "issue-certificate", 11));
     expect(issued).toMatchObject({ commonName: "issued-11.example.com" });
   });

@@ -39,22 +39,24 @@ The deletes of templates and certificates: the judge counts rows, and would take
 
 ## What the rewrite changed
 
-The migration adds the same four nullable columns, and the rows that exist get the same usages, but it updates no row:
+The migration adds the same four nullable columns and fills the rows that exist with the same values, but not in one transaction:
 
-1. Each column is added with its value as a constant default, which is dropped again at once. Postgres (11 and later) keeps the
-   value in the catalog for the rows that exist, so they have it without being rewritten. An earlier rewrite filled the rows in
-   batches; that kept the disk busy for a minute or more, and the app's writes waited for it even when no lock was in their way.
-2. A trigger on each table, `<table>_keyUsages`, fills either column when a write leaves it empty: `keyUsages` with
-   `digitalSignature` and `keyEncipherment`, `extendedKeyUsages` with an empty list. What a release does store is kept.
+1. Each column is added by its own `ALTER TABLE`, without a default.
+2. A trigger on each table, `<table>_keyUsages`, calls `fill_certificate_key_usages()`, which fills either column when a write
+   leaves it empty: `keyUsages` with `digitalSignature` and `keyEncipherment`, `extendedKeyUsages` with an empty list. What a
+   release does store is kept.
+3. The rows from before are filled at most 1,000 to a transaction. The batches follow the pages of the table, not the random
+   ids, so each touches few pages, and after each the migration rests for as long as the batch took.
 
-Each table gets its columns and its trigger in one short transaction, the templates first. It gives up after waiting 50 ms for
-its lock and is tried again after a pause, so writes never queue behind it for long.
+Every statement that waits for a lock on the tables gives up after 50 ms and is tried again after a pause, so writes never
+queue behind it for long.
 
-When it is interrupted, run it again: a table has either everything or nothing, and columns that exist are skipped.
+When it is interrupted, run it again: it skips the columns that exist and the rows that are filled.
 
-Three things to know:
+Four things to know:
 
-- The rows from before keep their `updatedAt`. Upstream's updates set it to the time of the migration.
+- It does not use `runBackfill` from `src/backfill/backfill.ts`, which needs an integer key. These tables have only a uuid.
+- The batches set the `updatedAt` of the rows from before to the time of the migration, as upstream's updates do.
 - Upstream leaves the usages of a certificate that the running release issues after the migration empty. Here the trigger fills
   them, so an empty value no longer tells that nothing was stored.
 - The triggers stay. The next release still creates templates without `extendedKeyUsages`, so they can go only once every release
