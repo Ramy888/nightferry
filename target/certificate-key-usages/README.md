@@ -39,19 +39,22 @@ The deletes of templates and certificates: the judge counts rows, and would take
 
 ## What the rewrite changed
 
-The migration adds the same four nullable columns and fills the rows that exist with the same values, but not in one transaction:
+The migration adds the same four nullable columns, and the rows that exist get the same usages, but it updates no row:
 
-1. Each column is added by its own `ALTER TABLE`. Every statement that takes a strong lock gives up after 100 ms and is tried
-   again after a pause, so writes never queue behind it for long.
+1. Each column is added with its value as a constant default, which is dropped again at once. Postgres (11 and later) keeps the
+   value in the catalog for the rows that exist, so they have it without being rewritten. An earlier rewrite filled the rows in
+   batches; that kept the disk busy for a minute or more, and the app's writes waited for it even when no lock was in their way.
 2. A trigger on each table, `<table>_keyUsages`, fills either column when a write leaves it empty: `keyUsages` with
    `digitalSignature` and `keyEncipherment`, `extendedKeyUsages` with an empty list. What a release does store is kept.
-3. The rows from before are filled in the order of their ids, 100 templates or 1,000 certificates to a transaction.
 
-When it is interrupted, run it again: it skips the columns that exist and the rows that are filled.
+Each table gets its columns and its trigger in one short transaction, the templates first. It gives up after waiting 50 ms for
+its lock and is tried again after a pause, so writes never queue behind it for long.
+
+When it is interrupted, run it again: a table has either everything or nothing, and columns that exist are skipped.
 
 Three things to know:
 
-- It does not use `runBackfill` from `src/backfill/backfill.ts`, which needs an integer key. These tables have only a uuid.
+- The rows from before keep their `updatedAt`. Upstream's updates set it to the time of the migration.
 - Upstream leaves the usages of a certificate that the running release issues after the migration empty. Here the trigger fills
   them, so an empty value no longer tells that nothing was stored.
 - The triggers stay. The next release still creates templates without `extendedKeyUsages`, so they can go only once every release

@@ -73,25 +73,43 @@ describe("the rewritten certificate-key-usages migration", () => {
   const emptyRows = (table: string) =>
     query(`SELECT count(*)::int AS n FROM ${table} WHERE "keyUsages" IS NULL OR "extendedKeyUsages" IS NULL`);
 
-  it("keeps the batches from before a failure, and finishes when it is run again", async () => {
+  const usageColumns = (table: string) =>
+    query(`SELECT column_name, column_default, is_nullable FROM information_schema.columns
+           WHERE table_name = '${table}' AND column_name IN ('keyUsages', 'extendedKeyUsages') ORDER BY column_name`);
+
+  /** Changes when the table is rewritten, and when any of its rows is. */
+  const storage = (table: string) =>
+    query(`SELECT pg_relation_filenode('${table}') AS file, md5(string_agg(ctid::text || xmin::text, ',' ORDER BY id)) AS rows FROM ${table}`);
+
+  it("leaves a table whole when it fails, and finishes without rewriting a row when it is run again", async () => {
+    const before = await storage("certificates");
     await query(`
-      CREATE FUNCTION refuse() RETURNS TRIGGER AS $$ BEGIN RAISE EXCEPTION 'refused'; END; $$ LANGUAGE plpgsql;
-      DO $$ BEGIN EXECUTE format(
-        'CREATE TRIGGER refuse_last BEFORE UPDATE ON certificates FOR EACH ROW WHEN (OLD.id = %L) EXECUTE FUNCTION refuse()',
-        (SELECT id FROM certificates ORDER BY id DESC LIMIT 1)
-      ); END $$`);
+      CREATE FUNCTION refuse() RETURNS event_trigger AS $$ BEGIN
+        IF EXISTS (SELECT 1 FROM pg_event_trigger_ddl_commands() WHERE object_identity LIKE '% on public.certificates') THEN
+          RAISE EXCEPTION 'refused';
+        END IF;
+      END; $$ LANGUAGE plpgsql;
+      CREATE EVENT TRIGGER refuse_certificates ON ddl_command_end WHEN TAG IN ('CREATE TRIGGER') EXECUTE FUNCTION refuse()`);
     await expect(migrateTo(url, migrations, "latest")).rejects.toThrow("refused");
     expect(await emptyRows("certificate_templates")).toEqual([{ n: 0 }]);
-    expect(await emptyRows("certificates")).toEqual([{ n: 500 }]);
+    expect(await usageColumns("certificates")).toEqual([]);
 
     await query(`
       DROP FUNCTION refuse() CASCADE;
-      UPDATE certificates SET "keyUsages" = '{cRLSign}' WHERE "commonName" = 'api-1.example.com'`);
+      UPDATE certificate_templates SET "keyUsages" = '{cRLSign}' WHERE name = 'web-1'`);
     await migrateTo(url, migrations, "latest");
     expect(await emptyRows("certificates")).toEqual([{ n: 0 }]);
-    expect(await query(`SELECT "commonName" FROM certificates WHERE "keyUsages" = '{cRLSign}'`)).toEqual([
-      { commonName: "api-1.example.com" },
-    ]);
+    expect(await storage("certificates")).toEqual(before);
+    expect(await query(`SELECT name FROM certificate_templates WHERE "keyUsages" = '{cRLSign}'`)).toEqual([{ name: "web-1" }]);
+  });
+
+  it("adds the columns nullable and without a default, as upstream does", async () => {
+    for (const table of ["certificate_templates", "certificates"]) {
+      expect(await usageColumns(table), table).toEqual([
+        { column_name: "extendedKeyUsages", column_default: null, is_nullable: "YES" },
+        { column_name: "keyUsages", column_default: null, is_nullable: "YES" },
+      ]);
+    }
   });
 
   it("fills what a release does not store, and keeps what it does", () =>
