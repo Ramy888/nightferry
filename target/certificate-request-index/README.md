@@ -15,8 +15,9 @@ the one of `../certificate-order-id`, from eleven weeks later. `../certificates`
 
 ## What was adapted
 
-- `migrations/20260608123213_add-certificate-requests-certificate-id-index.ts` is upstream's word for word, apart from its
-  imports.
+- `migrations/20260608123213_add-certificate-requests-certificate-id-index.ts` was upstream's word for word, apart from its
+  imports. It has since been rewritten so that it can run while the app is serving traffic (see below). Upstream's version
+  is kept in `test/judge/originals/certificate-request-index`.
 - `writers.ts` holds the SQL Knex produces for upstream's DAL calls, not the services that make them. Where the service leaves
   a column of an insert undefined, Knex writes `DEFAULT`; the writer leaves the column out, which stores the same.
 
@@ -47,5 +48,22 @@ What else could not be confirmed:
 
 ## What to know when judging
 
-All five indexes are built in one transaction. Each blocks the writes to its table from when its build starts until the
-transaction ends, so writes to the requests wait for all five.
+Upstream builds all five indexes with a plain `CREATE INDEX` in one transaction. Each holds a SHARE lock on its table from
+when its build starts until the transaction ends, so writes to the requests wait for all five. Under load,
+`create-certificate-request` waited 1571 ms (median of 3 runs) on that lock.
+
+## The rewrite
+
+The migration exports `config = { transaction: false }` and builds each index with `CREATE INDEX CONCURRENTLY` through
+`ensureIndex`, one at a time and in upstream's order. `down` drops them in reverse order with `DROP INDEX CONCURRENTLY IF
+EXISTS`. Both take only SHARE UPDATE EXCLUSIVE, which lets inserts and updates go on. The indexes keep upstream's names,
+columns and `WHERE "<column>" IS NOT NULL` predicates.
+
+- A valid index that is already there is kept. One that an interrupted run left invalid is dropped and built again. An
+  index of the same name with another definition makes the migration fail rather than be taken for its own.
+- As upstream does, an index is skipped when its table or one of its columns is missing.
+- No lock_timeout is set: a build that timed out would only leave an invalid index behind, and the locks it waits for do
+  not block writes.
+- `test/target/certificate-request-index-online.test.ts` checks that the schema matches upstream's, that the running
+  release keeps writing under a 250 ms lock_timeout while a build waits for an open transaction, and that the migration
+  can run again after an interruption and `down` can be repeated.
