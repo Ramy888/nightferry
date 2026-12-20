@@ -12,8 +12,31 @@ project. They come from Infisical outside any `ee/` folder, at two commits:
 
 ## What was adapted
 
-- `migrations/20250429203304_certificates-ca-relation-removal.ts` is upstream's word for word, apart from its imports.
+- `migrations/20250429203304_certificates-ca-relation-removal.ts` is rewritten to run while the app writes; see below.
 - `writers.ts` holds the SQL Knex produces for upstream's DAL calls, not the services that make them.
+
+## What the rewrite changed
+
+Upstream's migration made `projectId` required while the running release still issued certificates without one, so
+those inserts failed with 23502. It also added the column, its foreign key and `NOT NULL` under one lock that blocked every
+write to `certificates` for seconds. The rewrite delivers the same column (`varchar(255) NOT NULL`), the same foreign key under
+the same name, and nullable `caId` and `caCertId`, in steps that commit on their own:
+
+- `projectId` is added nullable, without reading a row, together with a trigger. Whenever a write sets `caId`, the
+  trigger gives the certificate its authority's project, so the running release's inserts get a project and the two shapes
+  agree. Revoking does not set `caId`, so it does not fire the trigger.
+- Existing certificates get their project in batches of 1,000 by id (`copyProjects` in `online.ts`). `runBackfill` walks an
+  integer key, and the table has only a uuid.
+- The foreign key is added `NOT VALID` and validated afterwards. `NOT NULL` comes from a `NOT VALID` check that is validated,
+  so `SET NOT NULL` does not read the rows either. The trigger fills in the project before Postgres checks it.
+- A step that needs a strong lock waits 100 ms for it, lets the queued writes through and tries again (`briefly` from
+  `../certificates/online.ts`).
+- It can run again after an interruption at any point: a key or check that was left `NOT VALID` is validated.
+- `down` drops the trigger and the foreign key, and makes `projectId` nullable again. It keeps the column and its values,
+  because certificates the next release imported have no other link to a project.
+
+`contract/20250429203305_drop-certificate-project-sync.ts` drops the trigger. Nothing runs it: a person signs it and runs it
+once no running release issues a certificate without its project. Its `down` brings the trigger back and copies projects again.
 
 ## What is this project's own
 
