@@ -22,7 +22,7 @@ export async function up(knex: Knex): Promise<void> {
   );
 }
 
-// Brings the columns back empty: what was dropped is gone.
+// Restores the columns, the index and the foreign keys through migration.up, but not the redactions: they are gone.
 export async function down(knex: Knex): Promise<void> {
   await migration.up(knex);
 }

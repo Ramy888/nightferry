@@ -52,7 +52,8 @@ async function buildParentIndex(knex: Knex): Promise<void> {
   }
 }
 
-// Also finishes a key that an interrupted run left NOT VALID: only adding it is skipped when it exists, never validating.
+// Also finishes a key that an interrupted run left NOT VALID: when it exists only adding it is skipped, and it is still
+// validated afterwards.
 async function ensureForeignKey(knex: Knex, key: (typeof FOREIGN_KEYS)[number]): Promise<void> {
   // SHARE ROW EXCLUSIVE on both tables, which blocks writes, but only for a change to the catalog: NOT VALID reads no row.
   await briefly(knex, async (trx) => {
