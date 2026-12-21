@@ -19,7 +19,8 @@ export async function stripOnWrite(knex: Knex): Promise<void> {
     END;
     $$ LANGUAGE plpgsql
   `);
-  // SHARE ROW EXCLUSIVE on the table, for a change to the catalog only.
+  // SHARE ROW EXCLUSIVE on the table blocks every INSERT, UPDATE and DELETE while it is held, so the transaction holds
+  // nothing else and gives up after lock_timeout rather than queue the app's writes behind it.
   await briefly(knex, (trx) =>
     trx.raw(`CREATE OR REPLACE TRIGGER ${TRIGGER} BEFORE INSERT OR UPDATE OF "extendedKeyUsages" ON "${TABLE}"
              FOR EACH ROW EXECUTE FUNCTION ${FUNCTION}()`),
@@ -27,7 +28,7 @@ export async function stripOnWrite(knex: Knex): Promise<void> {
 }
 
 export async function dropStripOnWrite(knex: Knex): Promise<void> {
-  // SHARE ROW EXCLUSIVE on the table, for a change to the catalog only.
+  // SHARE ROW EXCLUSIVE too, which blocks the app's writes: kept to this one statement, as above.
   await briefly(knex, (trx) => trx.raw(`DROP TRIGGER IF EXISTS ${TRIGGER} ON "${TABLE}"`));
   await knex.raw(`DROP FUNCTION IF EXISTS ${FUNCTION}()`);
 }

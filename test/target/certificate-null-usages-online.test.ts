@@ -204,13 +204,28 @@ describe("the contract step", () => {
     await sendWith(oldWriters, 1);
   });
 
-  it("brings the trigger back and cleans what was written without it", async () => {
+  it("brings the trigger back without rewriting a certificate, also when repeated", async () => {
     await contract.up(db);
     await db.raw(`UPDATE certificates SET "extendedKeyUsages" = ARRAY[NULL]::text[] WHERE "commonName" = 'api-2.example.com'`);
+    const written = await snapshot();
 
+    await contract.down(db);
     await contract.down(db);
 
     expect(await triggerNames()).toEqual([TRIGGER]);
+    expect(await snapshot()).toEqual(written);
+    await db.raw(`UPDATE certificates SET "extendedKeyUsages" = ARRAY[NULL, 'serverAuth']::text[] WHERE "commonName" = 'api-3.example.com'`);
+    expect(await usagesOf("api-3.example.com")).toEqual(["serverAuth"]);
+  });
+
+  it("leaves what was written without the trigger to the migration, which cleans it", async () => {
+    await contract.up(db);
+    await db.raw(`UPDATE certificates SET "extendedKeyUsages" = ARRAY[NULL]::text[] WHERE "commonName" = 'api-2.example.com'`);
+    await contract.down(db);
+
+    await migration.up(db);
+
     expect(await usagesOf("api-2.example.com")).toEqual([]);
+    expect((await db.raw(`SELECT count(*)::int AS n FROM certificates WHERE ${BROKEN}`)).rows[0]).toEqual({ n: 0 });
   });
 });

@@ -62,7 +62,13 @@ Upstream's single update held a lock on every broken certificate until the last 
 
 The schema, the column and the values end as upstream's migration leaves them; missing usages stay missing. `down` drops
 the trigger and function only. `contract/20260831165248_drop-null-usages-trigger.ts`, which a person signs and runs later,
-drops them too, once no release can write an empty element; its `down` brings them back and cleans again.
+drops them too, once no release can write an empty element; its `down` only brings them back. It does not clean again:
+no release that can run then writes an empty element, and rewriting every certificate would take the row locks the
+rewrite avoids. Running the migration's `up` again cleans any row written meanwhile.
+
+Creating or dropping the trigger takes SHARE ROW EXCLUSIVE on `certificates`, which blocks the app's inserts, updates and
+deletes while it is held. Each of these statements therefore runs alone in its own transaction with a 100 ms
+`lock_timeout`, and is retried after the queued writes went through.
 
 ## What to know when judging
 
