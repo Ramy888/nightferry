@@ -46,7 +46,7 @@ The default address is `postgres://postgres@127.0.0.1:55433/postgres`, the Postg
 
 On the night of December 20 the crew ran for 10 hours 7 minutes without anyone touching it, from 18:13 to 04:20 UTC. It rehearsed 20 migrations, merged 16 rewrites, found 3 safe as they were and parked 1. The longest time a write was blocked fell from 26,448 ms to 18 ms in `certificate-order-id`, and the rewrites took the app's failed writes from 18,687 to 0. Eight destructive steps wait on their branches for a person to sign.
 
-The parked one is `token-auth-method`: SonarQube Cloud could not be reached for 30 minutes, so its pull request ([#44](https://github.com/Ramy888/nightferry/pull/44)) got no verdict and was left unmerged.
+The parked one is `token-auth-method`. Its pull request ([#44](https://github.com/Ramy888/nightferry/pull/44)) failed CI on one of the judge's tests, so SonarQube Cloud never analysed it. The Gatekeeper waited 30 minutes for a verdict twice, then parked it unmerged.
 
 The [log](runs/n1/night.log) has a UTC time on every line. The [Morning Report](runs/n1/report.md) says what went wrong too. The other folders in `runs/` are the dress runs before it, with merging turned off except for `m1`.
 
@@ -166,6 +166,7 @@ All twenty come from [Infisical](https://github.com/Infisical/infisical), from o
 - Only `certificates` and `event-outbox` have application code of their own. The other eighteen are rehearsed by their migration and the app's SQL statements alone.
 - The copies are production-sized in rows, not copies of production: made-up data, on your hardware, with a few writers. A migration judged safe here is not proven safe on another database. For example, `certificate_requests` is partitioned upstream and a plain table here.
 - The migrations of a night are handled one after another.
+- While it waits for SonarQube's verdict, the Gatekeeper does not look at CI. When CI fails there is no analysis, so it waits out its time limit before it parks the migration.
 - It is tied to GitHub and SonarQube Cloud. The project's results must be readable without a token, and the analysis itself runs in [CI](.github/workflows/ci.yml).
 - The tests use stand-ins for the models, Tirion and GitHub.
 
