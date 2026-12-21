@@ -17,8 +17,9 @@ the templates. The one that shipped gives the certificates the two columns too, 
 
 ## What was adapted
 
-- `migrations/20240910070128_add-pki-key-usages.ts` is upstream's word for word, apart from its imports. `certificate-types.ts`
-  has the two members of upstream's enum that it names, as an object.
+- `migrations/20240910070128_add-pki-key-usages.ts` was upstream's word for word; it is now rewritten to run while the app
+  writes (see below). `certificate-types.ts` has the two members of upstream's enum that it names, as an object.
+  Upstream's version stays in `test/judge/originals/certificate-key-usages/`.
 - `writers.ts` holds the SQL Knex produces for upstream's DAL calls, not the services that make them.
 - The sources of September 2024 do not have the service that issues certificates. `issue-certificate` is the call of April 2025,
   for the running release without the two columns that this migration adds.
@@ -37,7 +38,27 @@ What could not be confirmed:
 
 The deletes of templates and certificates: the judge counts rows, and would take them for lost ones.
 
-## What to know when judging
+## The rewrite
+
+The migration gives both tables the same columns and every row from before the same usages as upstream's, without
+holding up the writes:
+
+- It runs outside a transaction (`config = { transaction: false }`). Each of the four `ADD COLUMN IF NOT EXISTS` commits on
+  its own: a nullable column without a default changes only the catalog. Every step that takes a strong lock waits at most
+  100 ms for it (`briefly` from `../certificates/online.ts`), then lets the queued writes through and tries again. No step
+  holds a lock on one table while it waits for the other, so it cannot deadlock with `issue-certificate`.
+- The trigger function `pki_key_usage_defaults()`, on both tables as `trg_certificate_templates_pki_key_usage_defaults` and
+  `trg_certificates_pki_key_usage_defaults`, gives a row written with neither column the usages of the rows from before.
+  That is how the running release writes. The next release writes `keyUsages` itself, so the trigger leaves its rows alone:
+  its templates keep a NULL `extendedKeyUsages`, as with upstream.
+- The rows from before are filled after the triggers exist, by id, 5,000 templates or 1,000 certificates per short
+  transaction, and only where both columns are NULL. `runBackfill` walks an integer key, and these tables have only a uuid.
+  Running it again goes on where it stopped, and changes nothing once it has finished.
+- `down` drops the triggers and their function, and keeps the columns and their usages: no migration here drops a column.
+- `contract/20240910070129_drop-pki-key-usage-defaults.ts`, which a person signs and runs once no running release writes
+  without usages, drops the triggers. Its `down` brings them back and fills what was written without them.
+
+## What to know when judging upstream's version
 
 Every statement runs in one transaction. From its first `ALTER TABLE`, no template can be written, and no certificate that
 names one; from the second, no certificate at all. Two updates then rewrite every certificate, one after the other.
