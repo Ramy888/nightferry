@@ -154,6 +154,38 @@ describe("the clean-up migration on a running app", () => {
     await expect(migration.up(db)).rejects.toThrow(/different definition/);
   });
 
+  it("refuses to run inside a transaction, before it changes anything", async () => {
+    await db.transaction(async (trx) => {
+      await expect(migration.up(trx)).rejects.toThrow(migration.IN_TRANSACTION_MESSAGE);
+    });
+    expect(await hasSettings()).toBe(false);
+    expect(await indexValid()).toBeUndefined();
+
+    await migration.up(db);
+    await db.transaction(async (trx) => {
+      await expect(migration.down(trx)).rejects.toThrow(/must not run inside a transaction block/);
+    });
+    expect(await hasSettings()).toBe(true);
+    expect(await indexValid()).toBe(true);
+  });
+
+  it("refuses a transaction that knex did not open once it has written", async () => {
+    await withClient(url, async (client) => {
+      await client.query("BEGIN");
+      await client.query("SELECT txid_current()");
+      const inner = knex({ client: "pg", connection: url, pool: { min: 0, max: 1 } });
+      inner.client.acquireConnection = async () => client;
+      inner.client.releaseConnection = async () => undefined;
+      try {
+        await expect(migration.up(inner)).rejects.toThrow(migration.IN_TRANSACTION_MESSAGE);
+      } finally {
+        await client.query("ROLLBACK");
+        await inner.destroy();
+      }
+    });
+    expect(await hasSettings()).toBe(false);
+  });
+
   it("goes back, also when repeated, and both releases write before and after", async () => {
     await migration.up(db);
     await withClient(url, (client) => write(client, oldWriters, 1));

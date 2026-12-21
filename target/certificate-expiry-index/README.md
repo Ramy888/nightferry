@@ -34,7 +34,14 @@ Upstream's plain `CREATE INDEX` held SHARE on `certificates` for the whole build
 - `down` drops the index with `DROP INDEX CONCURRENTLY IF EXISTS`, then the trigger and the table in a short transaction. Both
   `up` and `down` can run again after an interruption.
 
-Nothing is renamed or dropped, and neither release writes to the new table, so no contract step is needed.
+- Both `up` and `down` first refuse to run inside a transaction, with an error that says to apply the migration with
+  `transaction: false`: nothing here proves that a runner honours `config`, and a concurrent build inside a transaction would
+  fail obscurely, after the table of settings was already created.
+
+Nothing is renamed or dropped. Whether either release reads or writes `certificate_cleanup_configs` or
+`idx_certificates_not_after` is decided by `writers.ts`, the evidence for both releases: there `newWriters` are `oldWriters`,
+whose only statements are the insert of `import-certificate` and the update of `revoke-certificate` on `certificates`. On that
+evidence no contract step is needed; a release with other writes would have to be checked against it again.
 
 ## What is this project's own
 

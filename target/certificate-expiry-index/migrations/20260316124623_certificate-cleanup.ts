@@ -46,7 +46,20 @@ async function buildIndex(knex: Knex): Promise<void> {
   }
 }
 
+export const IN_TRANSACTION_MESSAGE =
+  "Migration 20260316124623 must not run inside a transaction block: it uses CREATE/DROP INDEX CONCURRENTLY, which " +
+  "PostgreSQL forbids inside transactions. Configure the migration runner to apply this migration with transaction: false " +
+  "(autocommit) before re-running.";
+
+// A runner that ignores `config` hands over a transaction. Knex marks one it opened itself; the database still reports one
+// that was opened some other way once it has written.
+async function refuseTransaction(knex: Knex): Promise<void> {
+  const { rows } = await knex.raw(`SELECT txid_current_if_assigned() IS NOT NULL AS in_txn`);
+  if (knex.isTransaction || rows[0].in_txn) throw new Error(IN_TRANSACTION_MESSAGE);
+}
+
 export async function up(knex: Knex): Promise<void> {
+  await refuseTransaction(knex);
   await briefly(knex, createCleanupConfig);
   await buildIndex(knex);
 }
@@ -54,6 +67,7 @@ export async function up(knex: Knex): Promise<void> {
 // The concurrent drop lets writes go on. Dropping the table takes ACCESS EXCLUSIVE on it and SHARE ROW EXCLUSIVE on
 // projects, for a change to the catalog only.
 export async function down(knex: Knex): Promise<void> {
+  await refuseTransaction(knex);
   await knex.raw(`DROP INDEX CONCURRENTLY IF EXISTS "${INDEX_NAME}"`);
   await briefly(knex, async (trx) => {
     if (!(await trx.schema.hasTable(TableName.CertificateCleanupConfig))) return;
