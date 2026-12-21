@@ -15,8 +15,9 @@ The migration was changed before it was released: its first version, at `c3e2973
 
 ## What was adapted
 
-- `migrations/20260112182952_rename-certificate-template-to-certificate-policy.ts` is upstream's word for word, apart from its
-  imports.
+- `migrations/20260112182952_rename-certificate-template-to-certificate-policy.ts` was upstream's word for word, apart from
+  its imports. It has since been rewritten to run while both releases write; see below. Upstream's version is kept in
+  `test/judge/originals/certificate-policy-rename/`.
 - `writers.ts` holds the SQL Knex produces for upstream's DAL calls, not the services that make them.
 - `updateTemplateV2` and `updateProfile` store whatever fields the caller changed. `update-policy` changes two, and
   `update-profile` the description and the template, which the service checks and stores like any other field.
@@ -44,6 +45,31 @@ The renames take no time, but from then on every write of the running release to
 
 Both renames run in one transaction, the table of templates first. A profile being created holds a lock on the profiles while
 its foreign key waits for the templates, so Postgres may end either side with 40P01.
+
+## The rewrite
+
+The migration renames and drops nothing. With the helpers in `online.ts`, each step in a short transaction of its own that
+waits at most 100 ms for a lock and then tries again, it:
+
+1. creates `pki_certificate_policies` like `pki_certificate_templates_v2` (columns, defaults, keys, the project's foreign
+   key and the `updatedAt` trigger), with triggers that write every insert, update and delete of either table through to
+   the other. Updates and deletes of either table first take one advisory lock, because a release updating a policy
+   through one table and the other release updating it through the other would otherwise deadlock;
+2. copies the templates in batches of 1,000 by id;
+3. adds `certificatePolicyId` to the profiles, nullable, with a trigger that keeps it equal to `certificateTemplateId`
+   whichever of the two a release writes (the new one wins when a write changes both);
+4. copies the links in batches, keeping `updatedAt`;
+5. adds the foreign key to the policies NOT VALID and validates it, then makes the column NOT NULL through a validated
+   check.
+
+Every step can run again after an interruption. `down` drops only what `up` added: the triggers kept the old table and
+column complete. `contract/20260112182953_drop-certificate-template.ts` drops the old table, the old column and the
+triggers once no running release writes them; a person signs and runs it. Its `down` builds the old shape again.
+
+`runBackfill` is not used, because it walks an integer key and both tables have only a uuid. No index is built
+concurrently: the new table's indexes come with it while it is empty.
+
+## Why
 
 A view under the new name does not solve it: the judge wants a table there, as upstream leaves one. A safe rewrite adds the
 new table and column beside the old ones, keeps both sides equal with triggers in both directions, and copies the old rows in
