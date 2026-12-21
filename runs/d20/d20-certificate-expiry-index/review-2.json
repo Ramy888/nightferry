@@ -1,0 +1,23 @@
+{
+  "unit": "d20-certificate-expiry-index",
+  "round": 2,
+  "sha": "b17cef0657bcbfc1649733bdd4a553822f091a09",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "verdict": "pass",
+  "sentBack": false,
+  "findings": [],
+  "dropped": [
+    {
+      "file": "target/certificate-expiry-index/migrations/20260316124623_certificate-cleanup.ts",
+      "quote": "// LOCAL: this covers the transaction of the settings table only; `onIndexConnection` sets the limit for the index.\nconst limitLockWait = (knex: Knex) => knex.raw(\"SET LOCAL lock_timeout = '200ms'\");",
+      "problem": "The comment states lock_timeout is applied as LOCAL covering only the settings-table transaction, and indeed limitLockWait is used inside knex.transaction for both createCleanupConfig and dropCleanupConfig, so SET LOCAL is correctly scoped to each short transaction; the comment is accurate, not a lie.",
+      "change": "No change; the comment is accurate."
+    },
+    {
+      "file": "target/certificate-expiry-index/migrations/20260316124623_certificate-cleanup.ts",
+      "quote": "async function dropIndex(client: Client): Promise<void> {\n  const found = await client.query(`SELECT 1 FROM pg_indexes WHERE tablename = $1 AND indexname = $2`, [\n    TableName.Certificate,\n    INDEX\n  ]);\n  if (found.rows.length > 0) {\n    await client.query(`DROP INDEX CONCURRENTLY IF EXISTS \"${INDEX}\"`);\n  }\n}",
+      "problem": "dropIndex checks pg_indexes and then issues DROP INDEX CONCURRENTLY IF EXISTS; between the check and the drop another process could recreate the index, but DROP IF EXISTS would then drop the new one, which is harmless for a migration tearing down. Not a real defect.",
+      "change": "No change needed."
+    }
+  ]
+}

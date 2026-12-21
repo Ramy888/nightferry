@@ -1,0 +1,24 @@
+{
+  "unit": "n1-token-auth-method",
+  "round": 1,
+  "sha": "9de8e8b8fdffd21531822cbbaba495850cd15d92",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "verdict": "send_back",
+  "sentBack": true,
+  "findings": [
+    {
+      "file": "target/token-auth-method/migrations/20241014084900_identity-multiple-auth-methods.ts",
+      "quote": "await knex.raw(`ALTER TABLE \"${TOKENS}\" VALIDATE CONSTRAINT \"${CHECK}\"`);",
+      "problem": "VALIDATE CONSTRAINT runs outside `briefly`, so it is not retried with a lock_timeout if it cannot acquire its SHARE UPDATE EXCLUSIVE lock; a blocker here stalls the migration and the writers behind it instead of backing off and retrying.",
+      "change": "Run the VALIDATE CONSTRAINT through `briefly` so it retries with a 100 ms lock timeout like the other strong lock requests."
+    }
+  ],
+  "dropped": [
+    {
+      "file": "target/token-auth-method/migrations/20241014084900_identity-multiple-auth-methods.ts",
+      "quote": "if (await trx.schema.hasColumn(TOKENS, \"authMethod\")) {\n      await trx.raw(`ALTER TABLE \"${TOKENS}\" ALTER COLUMN \"authMethod\" DROP NOT NULL`);\n    }",
+      "problem": "`down` drops the NOT NULL constraint but never re-adds the `identity_access_tokens_auth_method_not_null` check constraint that `up` drops, so `up` after `down` leaves the table missing the check the next `requireAuthMethod` expects to replace.",
+      "change": "In `down`, re-add the NOT NULL check constraint as NOT VALID after dropping the column constraint so the constraint set matches the pre-up state and `up` can run again."
+    }
+  ]
+}

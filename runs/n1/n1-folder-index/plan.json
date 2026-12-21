@@ -1,0 +1,43 @@
+{
+  "unit": "n1-folder-index",
+  "round": 1,
+  "sha": "bdcdd0f6dbe735fcd6af1fd6e388cf2bcaf13fc1",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "risks": [
+    {
+      "statement": "t.index([\"parentId\", \"name\"])",
+      "lock": "SHARE (via CREATE INDEX)",
+      "blocks": "create-folder and update-folder writes on secret_folders",
+      "why": "CREATE INDEX without CONCURRENTLY holds a SHARE lock for the whole build. On 1,000,000 rows that scan/sort can take seconds to minutes. INSERT and UPDATE take ROW EXCLUSIVE, which conflicts with SHARE, so every folder insert and name/description update queues behind the index build and can time out."
+    },
+    {
+      "statement": "t.dropIndex([\"parentId\", \"name\"])",
+      "lock": "SHARE (via DROP INDEX)",
+      "blocks": "create-folder and update-folder writes on secret_folders",
+      "why": "DROP INDEX also takes a SHARE lock for the duration of the removal, conflicting with ROW EXCLUSIVE writes and blocking the same app statements while the index is dropped."
+    },
+    {
+      "statement": "knex.schema.hasColumn(TableName.SecretFolder, \"parentId\")",
+      "lock": "AccessShareLock",
+      "blocks": "nothing meaningful",
+      "why": "A metadata SELECT against information_schema; only conflicts with AccessExclusiveLock and is held briefly."
+    },
+    {
+      "statement": "knex.schema.hasColumn(TableName.SecretFolder, \"name\")",
+      "lock": "AccessShareLock",
+      "blocks": "nothing meaningful",
+      "why": "Same as above; brief metadata query with no real impact on writers."
+    }
+  ],
+  "breaksRunningApp": [
+    {
+      "writer": "create-folder",
+      "reason": "INSERT into secret_folders takes ROW EXCLUSIVE, which conflicts with the SHARE lock held by CREATE INDEX during the migration; the insert blocks until the index on 1M rows finishes building."
+    },
+    {
+      "writer": "update-folder",
+      "reason": "UPDATE on secret_folders takes ROW EXCLUSIVE, which conflicts with the SHARE lock held by CREATE INDEX during the migration; the update blocks until the index build completes."
+    }
+  ],
+  "approach": "Replace the Knex schema-builder index calls with raw SQL: CREATE INDEX CONCURRENTLY and DROP INDEX CONCURRENTLY, executed outside the migration transaction (Knex wraps migrations in a transaction by default, and CONCURRENTLY cannot run inside one). Build the index before deploying code that depends on it, then deploy the app change; this avoids a long-held SHARE lock that queues all inserts and updates on secret_folders. Monitor pg_stat_activity for lock waits during the backfill."
+}

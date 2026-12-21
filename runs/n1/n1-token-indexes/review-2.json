@@ -1,0 +1,36 @@
+{
+  "unit": "n1-token-indexes",
+  "round": 2,
+  "sha": "80618bf8081c22c70eb2ffbec27e63ce681638af",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "verdict": "send_back",
+  "sentBack": false,
+  "findings": [
+    {
+      "file": "target/token-indexes/migrations/20250710022434_add-index-for-access-token.ts",
+      "quote": "export const config = { transaction: false };",
+      "problem": "A migration using knex.raw with a knex instance ignores knex's transaction wrapping entirely, so the transaction flag is dead code; the real reason concurrent DDL is safe is the single pinned connection acquired outside knex's transaction management, which the comment does not state.",
+      "change": "Replace the comment so it explains that the pinned single connection is what keeps each statement outside a transaction, rather than attributing it to the config flag."
+    },
+    {
+      "file": "target/token-indexes/migrations/20250710022434_add-index-for-access-token.ts",
+      "quote": "await client.query(\"SELECT set_config('statement_timeout', $1, false)\", [originalTimeout]);",
+      "problem": "The original timeout string returned by SHOW (for example \"0\") is restored through set_config with the third argument false, which always sets for the current session even after the connection is returned to the pool, so a pooled connection can keep a stale statement_timeout after the migration finishes.",
+      "change": "Restore the session timeout by executing SET statement_timeout = <original> instead of set_config, so the value is bound to the session and cleared when the connection returns to the pool."
+    },
+    {
+      "file": "test/target/token-indexes-online.test.ts",
+      "quote": "await db.raw(`UPDATE pg_index SET indisvalid = false WHERE indexrelid = 'idx_iat_identity_id'::regclass`);",
+      "problem": "The test fabricates an invalid index by writing directly to pg_index, which does not make Postgres treat the index as invalid and does not exercise ensureIndex's actual recovery path for an index left invalid by an interrupted concurrent build.",
+      "change": "Replace the catalog write with a real interrupted build (for example start CREATE INDEX CONCURRENTLY and cancel it) so the index is genuinely invalid before the rerun."
+    }
+  ],
+  "dropped": [
+    {
+      "file": "test/target/token-indexes-online.test.ts",
+      "quote": "const whileAppTransactionIsOpen = (use: (client: Client) => Promise<unknown>) =>\n  withClient(url, (holder) =>\n    withClient(url, async (other) => {\n      await holder.query(\"BEGIN; LOCK TABLE identity_access_tokens IN ROW EXCLUSIVE MODE\");\n      const settled = Promise.allSettled([migration.up(db)]);\n      try {\n        await waitUntil(\"the migration to wait for the open transaction\", async () => {\n          const { rowCount } = await other.query(\n            `SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`,\n          );\n          return rowCount === 1;\n        });\n        await use(other);\n      } finally {\n        await holder.query(\"COMMIT\");\n      }\n      return (await settled)[0];\n    }),",
+      "problem": "The helper can observe any session waiting on any lock in the database, not necessarily the migration's build, so it can proceed while the migration is still waiting or even before it has started waiting, weakening the lock-contention test.",
+      "change": "Filter pg_stat_activity to the migration's own session/pid so the test only continues once the migration's build is actually waiting on the holder's lock."
+    }
+  ]
+}

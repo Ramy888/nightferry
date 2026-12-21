@@ -1,0 +1,43 @@
+{
+  "unit": "t2-certificates",
+  "round": 1,
+  "sha": "56f4a8a1d752133a2d10949189407af66c14c783",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "risks": [
+    {
+      "statement": "t.renameColumn(\"autoRenewDays\", \"renewBeforeDays\");",
+      "lock": "ACCESS EXCLUSIVE on \"pki_api_enrollment_configs\" (10k rows; catalog-only, held for milliseconds)",
+      "blocks": "create-api-config (INSERT) and update-api-config (UPDATE) on pki_api_enrollment_configs, plus any readers, for the duration of the rename",
+      "why": "RENAME COLUMN requires ACCESS EXCLUSIVE, which conflicts with the ROW EXCLUSIVE locks taken by INSERT/UPDATE and with ACCESS SHARE from SELECTs, so writers queue until the lock is released"
+    },
+    {
+      "statement": "t.integer(\"renewBeforeDays\").nullable(); t.uuid(\"renewedFromCertificateId\").nullable(); t.uuid(\"renewedByCertificateId\").nullable(); t.text(\"renewalError\").nullable(); t.string(\"keyAlgorithm\").nullable(); t.string(\"signatureAlgorithm\").nullable();",
+      "lock": "SHARE ROW EXCLUSIVE on \"certificates\" (1M rows; catalog-only because the columns are nullable with no default on PG 11+, so the table is not rewritten)",
+      "blocks": "issue-certificate (INSERT) and revoke-certificate (UPDATE) briefly while the ALTER TABLE runs",
+      "why": "SHARE ROW EXCLUSIVE conflicts with ROW EXCLUSIVE taken by concurrent INSERT/UPDATE writers"
+    },
+    {
+      "statement": "t.foreign(\"renewedFromCertificateId\").references(\"id\").inTable(TableName.Certificate).onDelete(\"SET NULL\"); t.foreign(\"renewedByCertificateId\").references(\"id\").inTable(TableName.Certificate).onDelete(\"SET NULL\");",
+      "lock": "SHARE ROW EXCLUSIVE on \"certificates\" (referencing side; ROW SHARE on the referenced side, which is the same self-referential table)",
+      "blocks": "issue-certificate and revoke-certificate while each foreign key validates existing rows against the 1M-row table",
+      "why": "adding a foreign key scans existing data, and its lock conflicts with ROW EXCLUSIVE writes; under Knex's default transaction the lock is held until commit, not released per statement"
+    },
+    {
+      "statement": "t.index(\"renewedFromCertificateId\"); t.index(\"renewedByCertificateId\"); t.index(\"renewBeforeDays\");",
+      "lock": "SHARE on \"certificates\" per plain CREATE INDEX, held for the entire build of each index on 1M rows (tens of seconds each; stacked until commit if all inside one transaction)",
+      "blocks": "issue-certificate and revoke-certificate for the duration of every index build - the longest write outage in the migration; reads (ACCESS SHARE) can still proceed",
+      "why": "non-concurrent CREATE INDEX takes SHARE, which conflicts with ROW EXCLUSIVE inserts/updates, and each index must scan all 1M rows"
+    }
+  ],
+  "breaksRunningApp": [
+    {
+      "writer": "create-api-config",
+      "reason": "after up, autoRenewDays on pki_api_enrollment_configs was renamed to renewBeforeDays, so the INSERT referencing column \"autoRenewDays\" fails with a nonexistent-column error"
+    },
+    {
+      "writer": "update-api-config",
+      "reason": "same rename: the UPDATE sets \"autoRenewDays\" = $2 on a column that no longer exists after up"
+    }
+  ],
+  "approach": "Deploy app code that uses renewBeforeDays before running the migration (expand/contract), so writers do not fail after up. Run the rename and nullable column adds first - they are fast catalog changes. For the certificates table, create the three indexes with CREATE INDEX CONCURRENTLY and add the foreign keys NOT VALID then validate them outside Knex's implicit migration transaction (or split into multiple migration steps), so SHARE/SHARE ROW EXCLUSIVE locks are not held for the full multi-minute build on 1M rows and do not block issue-certificate/revoke-certificate. Validate on a staging copy of the same size before production."
+}

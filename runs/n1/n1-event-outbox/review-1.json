@@ -1,0 +1,23 @@
+{
+  "unit": "n1-event-outbox",
+  "round": 1,
+  "sha": "f8acf3a919a01f56d712d0e7e51dcf1ce001a985",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "verdict": "send_back",
+  "sentBack": false,
+  "findings": [],
+  "dropped": [
+    {
+      "file": "target/event-outbox/migrations/20261119230000_event-outbox-require-event-id.ts",
+      "quote": "const url = connectionUrl(knex);\n\n  // ACCESS EXCLUSIVE, for a change to the catalog only. Before the backfill, so that no row written after the backfill\n  // has read its last key can lack an id.\n  await briefly(knex, (trx) =>\n    trx.raw(`ALTER TABLE \"${TABLE}\" ALTER COLUMN \"eventId\" SET DEFAULT gen_random_uuid()`)\n  );\n  // Locks one batch of rows at a time, and lets go of them soon when it has to wait for a row the app holds.\n  await runBackfill({\n    url,\n    plan: {\n      id: BACKFILL_ID,\n      table: TABLE,\n      key: \"id\",\n      set: `\"eventId\" = gen_random_uuid()`,\n      where: `\"eventId\" IS NULL`,\n      batchSize: 1000\n    },\n    pauseMs: 50,\n    lockTimeoutMs: 100,\n    retries: 10\n  });",
+      "problem": "The backfill sets only `eventId`, leaving `idempotencyKey` NULL for every row it stamps. Nothing records durable progress, and `runBackfill` is invoked without `dropIfInterrupted`, so an interrupted run cannot resume where it stopped; it must re-scan rows it already finished.",
+      "change": "Record durable backfill progress (or pass `dropIfInterrupted`/resume state to `runBackfill`) so an interrupted run resumes from where it stopped instead of restarting the scan."
+    },
+    {
+      "file": "target/event-outbox/src/schema.ts",
+      "quote": "eventId: z.string().uuid()\n});",
+      "problem": "The row type drops `idempotencyKey` entirely, but `syncIdempotencyKey` (online.ts) writes `NEW.\"idempotencyKey\"` on every insert/update and the contract step re-adds the column; app statements built from `TEventOutbox` now omit a column that triggers and downstream code still read/write.",
+      "change": "Keep `idempotencyKey` in the row schema (nullable) until the contract step removes the column, so app code and trigger writes stay consistent with the table shape."
+    }
+  ]
+}

@@ -1,0 +1,29 @@
+{
+  "unit": "d19-event-outbox",
+  "round": 1,
+  "sha": "11fe31e26ee4adfc6d37fc0c7be5d0f3e7dca2eb",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "verdict": "send_back",
+  "sentBack": false,
+  "findings": [],
+  "dropped": [
+    {
+      "file": "test/target/rehearse.test.ts",
+      "quote": "expect(result.outcome).toEqual({ status: \"completed\" });\n    expect(result.writerErrors).toEqual({});\n    expect(result.rewrittenTables).toEqual([]);",
+      "problem": "The rewrite replaced an assertion that accepted either \"completed\" or \"failed\" with one that demands \"completed\", while the migration's defining characteristic is that it is opt-in and destructive (\"this needs a person's signature\"). Requiring completion hides the possibility that the migration correctly fails or is not run, weakening the rehearsal's ability to reveal that the migration is not automatic.",
+      "change": "Restore the previous assertion that the outcome status is either \"completed\" or \"failed\", and drop the additional writerErrors and rewrittenTables requirements that assume the migration always runs cleanly."
+    },
+    {
+      "file": "target/event-outbox/migrations/20261119230000_event-outbox-require-event-id.ts",
+      "quote": "// The condition spares claims and settles the call once a row has both values.\n    `CREATE OR REPLACE TRIGGER \"${KEEP_IN_STEP}_update\" BEFORE UPDATE ON \"${TABLE}\"\n     FOR EACH ROW WHEN (\n       NEW.\"eventId\" IS NULL OR NEW.\"idempotencyKey\" IS NULL\n       OR NEW.\"eventId\" IS DISTINCT FROM OLD.\"eventId\"\n       OR NEW.\"idempotencyKey\" IS DISTINCT FROM OLD.\"idempotencyKey\"\n     ) EXECUTE FUNCTION \"${KEEP_IN_STEP}\"()`",
+      "problem": "The update trigger's WHEN clause omits the case where a non-UUID idempotencyKey is present: the function leaves such a key untouched and generates a fresh eventId, so the row ends with unequal columns, but because neither column is NULL and neither changed, the trigger does not fire on later updates and the divergence is never reconciled.",
+      "change": "Add a WHEN condition that also fires when the idempotencyKey is not a valid UUID and eventId is null, so rows with a text key get their eventId set and the backfill can finish them."
+    },
+    {
+      "file": "target/event-outbox/migrations/20261119230000_event-outbox-require-event-id.ts",
+      "quote": "// Changes nothing itself: the update trigger fills in what is missing, by the same rules as for the app's writes.\n      set: `\"eventId\" = \"eventId\"`,",
+      "problem": "The backfill's SET clause writes eventId to its own value, which for rows where both columns are already non-null does not satisfy the trigger WHEN clause, so those rows are never re-touched; combined with the trigger gap above, rows holding a non-UUID idempotencyKey can remain with a null eventId after the backfill reports done.",
+      "change": "Change the backfill SET clause to also touch idempotencyKey (for example `\"idempotencyKey\" = \"idempotencyKey\"`) so the update trigger fires for every row matched by the WHERE clause, including rows with a non-UUID key that still need an eventId."
+    }
+  ]
+}

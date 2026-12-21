@@ -1,0 +1,51 @@
+{
+  "unit": "n1-certificates",
+  "round": 1,
+  "sha": "8cbedb08f26fce4e92769c92f80a7467206c9445",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "risks": [
+    {
+      "statement": "await knex.schema.alterTable(TableName.PkiApiEnrollmentConfig, (t) => { t.renameColumn(\"autoRenewDays\", \"renewBeforeDays\"); });",
+      "lock": "ACCESS EXCLUSIVE on pki_api_enarnment_configs",
+      "blocks": "create-api-config and update-api-config writes; brief but held until migration commit if knex wraps up in one transaction",
+      "why": "RENAME COLUMN is a catalog-only metadata change on the 10,000-row config table, but it requires an ACCESS EXCLUSIVE lock, so app writes to pki_api_enarnment_configs wait for the duration of the migration transaction rather than only the rename itself."
+    },
+    {
+      "statement": "await knex.schema.alterTable(TableName.Certificate, (t) => { t.integer(\"renewBeforeDays\").nullable(); t.uuid(\"renewedFromCertificateId\").nullable(); t.uuid(\"renewedByCertificateId\").nullable(); t.text(\"renewalError\").nullable(); t.string(\"keyAlgorithm\").nullable(); t.string(\"signatureAlgorithm\").nullable(); t.foreign(\"renewedFromCertificateId\").references(\"id\").inTable(TableName.Certificate).onDelete(\"SET NULL\"); t.foreign(\"renewedByCertificateId\").references(\"id\").inTable(TableName.Certificate).onDelete(\"SET NULL\"); t.index(\"renewedFromCertificateId\"); t.index(\"renewedByCertificateId\"); t.index(\"renewBeforeDays\"); });",
+      "lock": "Multiple ALTER TABLE locks on certificates: ADD COLUMN takes SHARE ROW EXCLUSIVE; adding the two self-referential foreign keys requires SHARE ROW EXCLUSIVE on certificates while validating existing rows; the plain indexes are built as CREATE INDEX with a SHARE lock on certificates. In a single knex migration transaction these locks are held until commit.",
+      "blocks": "issue-certificate inserts and revoke-certificate updates on certificates (ROW EXCLUSIVE) for as long as the alter/index build holds the lock; on a 1,000,000-row table non-concurrent index builds and FK validation can take seconds to minutes, so writes queue or fail on statement lock timeout.",
+      "why": "Adding nullable columns is catalog-only, but the self-referential foreign keys must validate existing rows and the three non-concurrent indexes must be built over 1,000,000 rows. Because all new values are NULL the FK check has no violating rows, but the lock still blocks certificate writes while the migration transaction is open."
+    },
+    {
+      "statement": "await knex.schema.alterTable(TableName.Certificate, (t) => { t.dropForeign([\"renewedFromCertificateId\"]); t.dropForeign([\"renewedByCertificateId\"]); t.dropIndex(\"renewedFromCertificateId\"); t.dropIndex(\"renewedByCertificateId\"); t.dropIndex(\"renewBeforeDays\"); t.dropColumn(\"renewBeforeDays\"); t.dropColumn(\"renewedFromCertificateId\"); t.dropColumn(\"renewedByCertificateId\"); t.dropColumn(\"renewalError\"); t.dropColumn(\"keyAlgorithm\"); t.dropColumn(\"signatureAlgorithm\"); });",
+      "lock": "ACCESS EXCLUSIVE on certificates for column drops/renames; DROP CONSTRAINT/DROP INDEX also take exclusive-ish schema locks and are held until commit if in the same migration transaction",
+      "blocks": "issue-certificate and revoke-certificate on certificates for the duration of the rollback; on a 1,000,000-row table dropping columns/indexes can rewrite or scan the table and hold writers out for seconds to minutes.",
+      "why": "Dropping multiple columns and indexes on a large table is a heavy schema change. Even if no data rewrite is required for nullable columns, the locks prevent certificate inserts/updates while the down migration transaction is open."
+    },
+    {
+      "statement": "await knex.schema.alterTable(TableName.PkiApiEnrollmentConfig, (t) => { t.renameColumn(\"renewBeforeDays\", \"autoRenewDays\"); });",
+      "lock": "ACCESS EXCLUSIVE on pki_api_enarnment_configs",
+      "blocks": "create-api-config and update-api-config writes until the rollback transaction commits; brief catalog change but held with the migration transaction.",
+      "why": "Renaming renewBeforeDays back to autoRenewDays needs an ACCESS EXCLUSIVE lock on the 10,000-row config table, so app writes to pki_api_enarnment_configs wait for the duration of the down migration transaction."
+    }
+  ],
+  "breaksRunningApp": [
+    {
+      "writer": "create-api-config",
+      "reason": "After up runs, pki_api_enarnment_configs.autoRenewDays is renamed to renewBeforeDays, so insert ... (\"autoRenew\", \"autoRenewDays\") ... fails with column \"autoRenewDays\" does not exist unless the app is redeployed to use renewBeforeDays. It also blocks during migration because rename takes ACCESS EXCLUSIVE on pki_api_enarnment_configs."
+    },
+    {
+      "writer": "update-api-config",
+      "reason": "After up runs, update ... set \"autoRenew\" = $1, \"autoRenewDays\" = $2 where \"id\" = $3 fails with column \"autoRenewDays\" does not exist unless the app is redeployed to use renewBeforeDays. It also blocks during migration because rename takes ACCESS EXCLUSIVE on pki_api_enarnment_configs."
+    },
+    {
+      "writer": "issue-certificate",
+      "reason": "During up, inserts into certificates are blocked by SHARE ROW EXCLUSIVE/SHARE schema locks while nullable columns, self-referential foreign keys, and three non-concurrent indexes are added on the 1,000,000-row table; after migration the insert still works because the new columns are nullable, but each insert now maintains three additional nullable indexes."
+    },
+    {
+      "writer": "revoke-certificate",
+      "reason": "During up, updates to certificates are blocked by the same schema locks on the large certificates table; after migration the update still works because it does not touch the renamed/added columns, though certificate writes carry the new index and foreign-key maintenance overhead."
+    }
+  ],
+  "approach": "Run the migration outside a single long transaction or split it into small, explicitly committed steps. Rename the config column only after deploying app code that reads/writes renewBeforeDays (or add renewBeforeDays, backfill, switch writers, then drop autoRenewDays). On certificates, add nullable columns first without constraints/indexes, then create indexes CONCURRENTLY one at a time and add foreign keys NOT VALID followed by separate VALIDATE CONSTRAINT steps, so ACCESS EXCLUSIVE/SHARE locks are not held over a 1,000,000-row table for the whole migration. Test with lock_timeout and statement_timeout, and update app writers before removing old columns."
+}

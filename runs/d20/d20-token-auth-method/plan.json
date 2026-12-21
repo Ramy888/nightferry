@@ -1,0 +1,39 @@
+{
+  "unit": "d20-token-auth-method",
+  "round": 1,
+  "sha": "07cd1445574dc2801fd2b6044ad0aed12f2a70ec",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "risks": [
+    {
+      "statement": "t.string(\"authMethod\").nullable();",
+      "lock": "ACCESS EXCLUSIVE on identity_access_tokens",
+      "blocks": "all reads and writes on identity_access_tokens (login INSERT, renew-token UPDATE, revoke-token UPDATE) while the lock is held",
+      "why": "Adding a column takes ACCESS EXCLUSIVE; nullable-without-default is a fast metadata-only change in Postgres, but the exclusive lock still blocks the app's statements until the autocommit statement finishes."
+    },
+    {
+      "statement": "await knex(TableName.IdentityAccessToken)",
+      "lock": "ROW EXCLUSIVE on identity_access_tokens and ROW SHARE on identities, plus row-level locks on deleted rows",
+      "blocks": "concurrent DELETE/UPDATE/ALTER on the same identity_access_tokens rows; renew-token/revoke-token updates and login inserts touching those rows wait",
+      "why": "The DELETE scans the 1M-row access-token table joined to the 110-row identities table and may delete many tokens whose identity lacks authMethod; each deleted row stays locked until the autocommit statement commits, creating prolonged row-level contention."
+    },
+    {
+      "statement": ".whereIn(\"id\", batchIds)",
+      "lock": "ROW EXCLUSIVE on identity_access_tokens plus row-level locks on each updated row (up to 10,000 per batch)",
+      "blocks": "concurrent updates/deletes to those rows; contention accumulates across the many batches over the 1M-row table",
+      "why": "Each batch locks up to 10,000 rows until its autocommit commit; repeated over potentially all 1M tokens this extends the window in which writers block one another."
+    },
+    {
+      "statement": "t.string(\"authMethod\").notNullable().alter();",
+      "lock": "ACCESS EXCLUSIVE on identity_access_tokens with a full-table validation scan",
+      "blocks": "every app statement touching identity_access_tokens (login INSERT, renew-token UPDATE, revoke-token UPDATE) for the entire scan duration",
+      "why": "SET NOT NULL requires ACCESS EXCLUSIVE and verifies every row is non-null; scanning the 1M-row table holds the exclusive lock long enough to cause a visible outage for all writers."
+    }
+  ],
+  "breaksRunningApp": [
+    {
+      "writer": "login",
+      "reason": "After migration authMethod is NOT NULL with no default, but the login INSERT omits authMethod, so it fails with a not-null violation."
+    }
+  ],
+  "approach": "Run the migration in stages: add the nullable column first (brief ACCESS EXCLUSIVE), backfill authMethod in small batches using row-level locks only, and before enforcing NOT NULL either deploy the app change so login supplies authMethod or add a temporary default. Then run the SET NOT NULL during low traffic, accepting a brief ACCESS EXCLUSIVE pause; keep each batch autocommit (transaction: false) so no single transaction holds locks for the whole backfill, and monitor lock wait times on identity_access_tokens."
+}

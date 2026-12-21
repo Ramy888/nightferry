@@ -1,0 +1,30 @@
+{
+  "unit": "n1-certificate-request-index",
+  "round": 1,
+  "sha": "cd5e9b6ce5bb36bbb3e89d95bc1f9473194b6ba6",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "verdict": "send_back",
+  "sentBack": true,
+  "findings": [
+    {
+      "file": "target/certificate-request-index/migrations/20260608123213_add-certificate-requests-certificate-id-index.ts",
+      "quote": "export const config = { transaction: false };",
+      "problem": "A migration-level transaction: false disables transactions for down as well, but down issues several independent DROP INDEX CONCURRENTLY statements. If one drop fails after earlier ones committed, repeating down is safe only because of IF EXISTS; that is fine. However, up acquires a single raw client and reuses it for every ensureIndex call while canBuild still polls the schema through knex's pool on other connections. That mix is not itself a defect. The real defect is in down: it drops every index unconditionally with IF EXISTS, so down removes indexes that were present before the migration ever ran (or that belong to another release), rather than only indexes this migration created. Down should remove only this migration's indexes and leave pre-existing same-named indexes alone.",
+      "change": "Make down drop only indexes this migration created, tracking which indexes up actually built (or checking the index definition matches createSql before dropping), so it never removes a pre-existing same-named index."
+    }
+  ],
+  "dropped": [
+    {
+      "file": "target/certificate-request-index/migrations/20260608123213_add-certificate-requests-certificate-id-index.ts",
+      "quote": "// A build whose migration was killed can still be running in the database.\nconst WAIT_FOR_BUILD_MS = 10 * 60_000;",
+      "problem": "The comment says a killed migration can leave a build still running, but up waits up to WAIT_FOR_BUILD_MS for each build inside ensureIndex and then proceeds (or throws). There is no code that detects an in-flight build from a previous run and attaches to it or fails fast; a repeated up simply waits the full 10 minutes again for a build that may already be finished or stuck, which contradicts \"can run again after an interruption\" being cheap and safe.",
+      "change": "Add logic to detect an already-running or already-completed build for the index (via pg_stat_activity / pg_index state) so a repeated up does not blindly re-wait 10 minutes per index."
+    },
+    {
+      "file": "test/target/certificate-request-index-online.test.ts",
+      "quote": "const write = async (client: Client, n: number) => {\n  for (const { name, sql, params } of oldWriters) {\n    expect((await client.query(sql, params?.(n))).rowCount, name).toBe(1);\n  }\n};",
+      "problem": "The online test only exercises oldWriters while a build is in flight, never newWriters, so it cannot show that the release being migrated to can write under lock. The write-during-build check should use newWriters (the next release), not oldWriters.",
+      "change": "Change the concurrency test's write helper (or add a check) to use newWriters so it proves the next release keeps writing while a build waits."
+    }
+  ]
+}

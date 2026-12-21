@@ -1,0 +1,17 @@
+{
+  "unit": "d20-secret-indexes",
+  "round": 1,
+  "sha": "21808dedc3658e5fe144cbb532567ab783a3ae0d",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "verdict": "send_back",
+  "sentBack": false,
+  "findings": [],
+  "dropped": [
+    {
+      "file": "target/secret-indexes/migrations/20240522225402_secrets-index-on-folder-id-user-id.ts",
+      "quote": "export async function down(knex: Knex): Promise<void> {\n  await knex.raw(`DROP INDEX CONCURRENTLY IF EXISTS \"${INDEX}\"`);\n}",
+      "problem": "down runs DROP INDEX CONCURRENTLY even when the secrets table no longer exists (the migration up is a no-op in that case via hasIndexedColumns, but down has no guard), so a rollback after the table or columns were dropped errors instead of being a harmless no-op, and it diverges from the original down which verified the table and columns before touching the index.",
+      "change": "Guard down so it only drops the index when the secrets table and both indexed columns still exist, matching the original's table/column existence checks."
+    }
+  ]
+}

@@ -1,0 +1,107 @@
+{
+  "unit": "d20-certificate-ca-version",
+  "round": 1,
+  "sha": "07cd1445574dc2801fd2b6044ad0aed12f2a70ec",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "risks": [
+    {
+      "statement": "await knex.schema.alterTable(TableName.CertificateAuthority, (t) => {\n        t.uuid(\"activeCaCertId\").nullable();\n        t.foreign(\"activeCaCertId\").references(\"id\").inTable(TableName.CertificateAuthorityCert);\n      });",
+      "lock": "ACCESS EXCLUSIVE on certificate_authorities (brief, metadata-only add nullable column plus FK validation against the 40-row CertificateAuthorityCert)",
+      "blocks": "All access to certificate_authorities, including SELECT and every writer that touches it",
+      "why": "ALTER TABLE takes an ACCESS EXCLUSIVE lock. Even though the column is nullable and the table has 100,040 rows, the lock is held while the FK is registered, so create-authority and enable-authority queue behind it."
+    },
+    {
+      "statement": "await knex.raw(`\n        UPDATE \"${TableName.CertificateAuthority}\" ca\n        SET \"activeCaCertId\" = cac.id\n        FROM \"${TableName.CertificateAuthorityCert}\" cac\n        WHERE ca.id = cac.\"caId\"\n      `);",
+      "lock": "ROW EXCLUSIVE on certificate_authorities; ROW SHARE on certificate_authority_certs",
+      "blocks": "Writers on certificate_authorities and any concurrent ACCESS EXCLUSIVE lock request on it",
+      "why": "This UPDATE touches all ~100,040 rows in certificate_authorities. ROW EXCLUSIVE is held for the whole statement, conflicting with INSERT/UPDATE from the app and with any concurrent schema change on that table. Locks are held until the migration transaction commits."
+    },
+    {
+      "statement": "await knex.schema.alterTable(TableName.CertificateAuthorityCert, (t) => {\n        t.integer(\"version\").nullable();\n        t.dropUnique([\"caId\"]);\n      });",
+      "lock": "ACCESS EXCLUSIVE on certificate_authority_certs (brief; the table has only 40 rows)",
+      "blocks": "All access to certificate_authority_certs, including import-authority-certificate",
+      "why": "ALTER TABLE ... ADD COLUMN / DROP CONSTRAINT requires ACCESS EXCLUSIVE, which blocks INSERTs from import-authority-certificate for the duration."
+    },
+    {
+      "statement": "await knex(TableName.CertificateAuthorityCert).update({ version: 1 }).whereNull(\"version\");",
+      "lock": "ROW EXCLUSIVE on certificate_authority_certs",
+      "blocks": "import-authority-certificate and any ALTER TABLE on certificate_authority_certs",
+      "why": "Updates all 40 rows; trivial duration, but ROW EXCLUSIVE still conflicts with concurrent ACCESS EXCLUSIVE lock requests on the same table."
+    },
+    {
+      "statement": "await knex.schema.alterTable(TableName.CertificateAuthorityCert, (t) => {\n        t.integer(\"version\").notNullable().alter();\n      });",
+      "lock": "ACCESS EXCLUSIVE on certificate_authority_certs (brief; verifies NOT NULL on 40 rows)",
+      "blocks": "All access to certificate_authority_certs, including import-authority-certificate",
+      "why": "ALTER COLUMN ... SET NOT NULL requires ACCESS EXCLUSIVE and scans the table to validate existing rows."
+    },
+    {
+      "statement": "await knex.schema.alterTable(TableName.CertificateAuthorityCert, (t) => {\n        t.uuid(\"caSecretId\").nullable();\n        t.foreign(\"caSecretId\").references(\"id\").inTable(TableName.CertificateAuthoritySecret).onDelete(\"CASCADE\");\n      });",
+      "lock": "ACCESS EXCLUSIVE on certificate_authority_certs; SHARE ROW EXCLUSIVE on certificate_authority_secret (brief)",
+      "blocks": "All access to certificate_authority_certs (import-authority-certificate) and writers on certificate_authority_secret (create-authority-key)",
+      "why": "Adding a nullable column + FK on the small table is brief, but the FK registration briefly blocks writes to the referenced certificate_authority_secret table."
+    },
+    {
+      "statement": "await knex.raw(`\n        UPDATE \"${TableName.CertificateAuthorityCert}\" cert\n        SET \"caSecretId\" = (\n          SELECT sec.id\n          FROM \"${TableName.CertificateAuthoritySecret}\" sec\n          WHERE sec.\"caId\" = cert.\"caId\"\n        )\n      `);",
+      "lock": "ROW EXCLUSIVE on certificate_authority_certs; ROW SHARE on certificate_authority_secret",
+      "blocks": "import-authority-certificate and concurrent ALTER TABLE on certificate_authority_certs",
+      "why": "Updates 40 rows; short, but still holds ROW EXCLUSIVE on certificate_authority_certs until commit."
+    },
+    {
+      "statement": "await knex.schema.alterTable(TableName.CertificateAuthorityCert, (t) => {\n        t.uuid(\"caSecretId\").notNullable().alter();\n      });",
+      "lock": "ACCESS EXCLUSIVE on certificate_authority_certs (brief; verifies NOT NULL on 40 rows)",
+      "blocks": "All access to certificate_authority_certs, including import-authority-certificate",
+      "why": "ALTER COLUMN ... SET NOT NULL requires ACCESS EXCLUSIVE and validates all rows."
+    },
+    {
+      "statement": "await knex.schema.alterTable(TableName.CertificateAuthoritySecret, (t) => {\n      t.dropUnique([\"caId\"]);\n    });",
+      "lock": "ACCESS EXCLUSIVE on certificate_authority_secret (brief)",
+      "blocks": "All access to certificate_authority_secret, including create-authority-key",
+      "why": "Dropping a unique constraint requires ACCESS EXCLUSIVE, blocking inserts into certificate_authority_secret for the duration."
+    },
+    {
+      "statement": "await knex.schema.alterTable(TableName.Certificate, (t) => {\n        t.uuid(\"caCertId\").nullable();\n        t.foreign(\"caCertId\").references(\"id\").inTable(TableName.CertificateAuthorityCert);\n      });",
+      "lock": "ACCESS EXCLUSIVE on certificates (brief, metadata-only add nullable column plus FK validation against the 40-row CertificateAuthorityCert)",
+      "blocks": "All access to certificates, including issue-certificate and revoke-certificate",
+      "why": "ALTER TABLE takes ACCESS EXCLUSIVE even for a nullable column add, so certificate inserts/updates queue behind it briefly."
+    },
+    {
+      "statement": "await knex.raw(`\n        UPDATE \"${TableName.Certificate}\" cert\n        SET \"caCertId\" = (\n          SELECT caCert.id\n          FROM \"${TableName.CertificateAuthorityCert}\" caCert\n          WHERE caCert.\"caId\" = cert.\"caId\"\n        )`);",
+      "lock": "ROW EXCLUSIVE on certificates; ROW SHARE on certificate_authority_certs",
+      "blocks": "issue-certificate, revoke-certificate, and any ALTER TABLE on certificates",
+      "why": "This UPDATE scans and updates all 1,000,000 rows in certificates. ROW EXCLUSIVE is held for the whole statement (potentially seconds to minutes), directly conflicting with INSERTs from issue-certificate and UPDATEs from revoke-certificate, and with any concurrent ACCESS EXCLUSIVE lock request on certificates."
+    },
+    {
+      "statement": "await knex.schema.alterTable(TableName.Certificate, (t) => {\n        t.uuid(\"caCertId\").notNullable().alter();\n      });",
+      "lock": "ACCESS EXCLUSIVE on certificates (brief; verifies NOT NULL on 1,000,000 rows)",
+      "blocks": "All access to certificates, including issue-certificate and revoke-certificate",
+      "why": "ALTER COLUMN ... SET NOT NULL requires ACCESS EXCLUSIVE and scans the million-row table to validate existing rows, so it blocks all certificate access for longer than a pure metadata change."
+    }
+  ],
+  "breaksRunningApp": [
+    {
+      "writer": "issue-certificate",
+      "reason": "INSERT into certificates is blocked by ACCESS EXCLUSIVE locks from ALTER TABLE on certificates (add column, set NOT NULL) and by the long ROW EXCLUSIVE UPDATE that backfills caCertId across all 1,000,000 rows."
+    },
+    {
+      "writer": "revoke-certificate",
+      "reason": "UPDATE on certificates is blocked by the same ACCESS EXCLUSIVE locks and by the long-running backfill UPDATE on certificates."
+    },
+    {
+      "writer": "import-authority-certificate",
+      "reason": "INSERT into certificate_authority_certs is blocked by repeated ACCESS EXCLUSIVE locks on that table while version and caSecretId are added and made NOT NULL."
+    },
+    {
+      "writer": "create-authority-key",
+      "reason": "INSERT into certificate_authority_secret is blocked by the ACCESS EXCLUSIVE DROP UNIQUE on caId and by brief SHARE ROW EXCLUSIVE locks while foreign keys are added."
+    },
+    {
+      "writer": "create-authority",
+      "reason": "INSERT into certificate_authorities is blocked by the ACCESS EXCLUSIVE lock when activeCaCertId is added."
+    },
+    {
+      "writer": "enable-authority",
+      "reason": "UPDATE on certificate_authorities is blocked by the ACCESS EXCLUSIVE lock when activeCaCertId is added and by the long backfill UPDATE on that table."
+    }
+  ],
+  "approach": "Split the migration into small, independent steps and run them outside a single long transaction: add nullable columns one at a time (each is metadata-only and brief), backfill data in small batches with WHERE id IN (SELECT id FROM ... LIMIT N) loops so no single UPDATE holds ROW EXCLUSIVE for minutes, drop unique constraints separately, validate NOT NULL only after the backfill is complete, and add foreign keys last. Do not wrap the entire file in one transaction; instead execute each ALTER TABLE plus its associated data migration as its own short step so writers are blocked only briefly and never for the duration of the million-row certificates backfill."
+}

@@ -1,0 +1,23 @@
+{
+  "unit": "n1-certificate-null-usages",
+  "round": 2,
+  "sha": "d865eaa1c82f2fa8f0545132f018e53be031b03c",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "verdict": "send_back",
+  "sentBack": false,
+  "findings": [],
+  "dropped": [
+    {
+      "file": "target/certificate-null-usages/migrations/20260831165247_certificates-remove-null-extended-key-usages.ts",
+      "quote": "// The removed elements carried no value, so there is nothing to restore.\nexport async function down(knex: Knex): Promise<void> {\n  await dropStripOnWrite(knex);\n}",
+      "problem": "The comment says nothing is restored, but down now drops the trigger and function, changing behavior beyond the data; it should say what down actually does.",
+      "change": "Replace the stale comment with one stating that down removes the strip-on-write trigger and function without restoring any removed null elements."
+    },
+    {
+      "file": "target/certificate-null-usages/online.ts",
+      "quote": "export async function stripNullUsages(knex: Knex): Promise<void> {\n  let last: string | null = null;\n  do {\n    const after: string | null = last;\n    last = await briefly(knex, async (trx): Promise<string | null> => {\n      const { rows } = await trx.raw<{ rows: { id: string }[] }>(\n        `WITH batch AS (\n           SELECT \"id\" FROM \"${TABLE}\" WHERE ?::uuid IS NULL OR \"id\" > ?::uuid ORDER BY \"id\" LIMIT ${BATCH}\n         ), stripped AS (\n           UPDATE \"${TABLE}\" AS t SET \"extendedKeyUsages\" = array_remove(t.\"extendedKeyUsages\", NULL::text)\n           FROM batch WHERE t.\"id\" = batch.\"id\" AND array_position(t.\"extendedKeyUsages\", NULL::text) IS NOT NULL\n         )\n         SELECT \"id\"::text AS \"id\" FROM batch ORDER BY \"id\" DESC LIMIT 1`,\n        [after, after],\n      );\n      return rows[0]?.id ?? null;\n    });\n  } while (last !== null);\n}",
+      "problem": "The cursor returns the greatest id in the whole batch even when none of those rows had a null element, so after an interruption the resume point can skip past certificates that were never cleaned; it should record the last id actually stripped, or re-scan from the last stripped id on each restart.",
+      "change": "Change the final SELECT to return only ids from stripped rows (e.g. join to the updated rows or use RETURNING in the UPDATE) so the resume cursor never advances past un-cleaned certificates."
+    }
+  ]
+}

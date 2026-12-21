@@ -1,0 +1,29 @@
+{
+  "unit": "d20-certificate-policy-rename",
+  "round": 2,
+  "sha": "d13c94dd568c394890287f73724e687c80fb8c10",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "verdict": "send_back",
+  "sentBack": false,
+  "findings": [],
+  "dropped": [
+    {
+      "file": "target/certificate-policy-rename/names.ts",
+      "quote": "await addConstraint(knex, { table: PROFILES, name: `${PROFILES}_${to.column.toLowerCase()}_foreign`, definition: `FOREIGN KEY (\"${to.column}\") REFERENCES \"${to.table}\" (id)` });\n  await requireColumn(knex, to.column);",
+      "problem": "addConstraint validates the new foreign key while the backfill has not yet filled certificatePolicyId, so existing profiles with NULL fail validation and the migration errors; NULLs must be allowed until fillListed finishes, so the FK must be NOT VALID and never validated here.",
+      "change": "Add the profile foreign key with NOT VALID and do not validate it until after requireColumn has made the column NOT NULL (or skip validation entirely, since NOT NULL plus backfilled values imply it)."
+    },
+    {
+      "file": "target/certificate-policy-rename/names.ts",
+      "quote": "export async function dropNames(knex: Knex, gone: Names, kept: Names): Promise<void> {\n  if (!(await knex.schema.hasTable(kept.table)) || !(await knex.schema.hasColumn(PROFILES, kept.column))) {\n    throw new Error(`${kept.table} and ${kept.column} have to exist before ${gone.table} and ${gone.column} can go`);",
+      "problem": "The guard lets dropNames proceed when only one of kept.table and kept.column exists, so a partially-applied contract up can drop OLD while NEW is gone, leaving the new release with neither names; both the kept table and the kept column must be required.",
+      "change": "Change the guard to throw unless both the kept table and the kept column exist."
+    },
+    {
+      "file": "target/certificate-policy-rename/migrations/20260112182952_rename-certificate-template-to-certificate-policy.ts",
+      "quote": "// Every step commits on its own and can be repeated, so that a run that was interrupted can start again from the top.\nexport const config = { transaction: false };",
+      "problem": "The comment claims every step commits on its own and the whole migration is repeatable from the top, but addConstraint validates constraints in a separate transaction from where it adds them NOT VALID, and requireColumn's ALTER ... SET NOT NULL runs outside any short-locked transaction, so an interruption between those steps leaves committed partial work that a re-run from the top does not simply resume; the comment overstates what is true.",
+      "change": "Rewrite the comment to say each step is individually repeatable and idempotent, not that the migration commits step by step or can always restart from the top."
+    }
+  ]
+}

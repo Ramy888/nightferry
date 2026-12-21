@@ -1,0 +1,36 @@
+{
+  "unit": "d19-secret-version-redaction",
+  "round": 3,
+  "sha": "43247faab27833702066eaa124f2451d6cb566ae",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "verdict": "send_back",
+  "sentBack": false,
+  "findings": [
+    {
+      "file": "target/secret-version-redaction/migrations/20260205204147_redact-secret-version-values.ts",
+      "quote": "// Building or dropping an index CONCURRENTLY takes the same lock, then waits for every older transaction without blocking writes.",
+      "problem": "The comment lies about `DROP INDEX CONCURRENTLY`: after its initial lock it does not merely wait for older transactions; it waits for all running transactions that could read the table to finish before it can drop the index, so writes are queued behind it, not simply unaffected.",
+      "change": "Reword the comment so it does not claim that dropping an index CONCURRENTLY leaves writes unblocked while it waits."
+    }
+  ],
+  "dropped": [
+    {
+      "file": "target/secret-version-redaction/migrations/20260205204147_redact-secret-version-values.ts",
+      "quote": "// Longer than Postgres's `deadlock_timeout` of 1 s, after which an autovacuum that is in the way is cancelled.",
+      "problem": "The comment lies about why VALIDATE_LOCK_TIMEOUT is 2 s: `deadlock_timeout` governs deadlock detection, not the wait on a `VALIDATE CONSTRAINT` lock; the statement aborts because of `lock_timeout`, not because an autovacuum is cancelled. A reader could conclude the wrong mechanism protects against a stuck vacuum.",
+      "change": "Reword the comment to say the 2 s is the `lock_timeout` for the validation statement, chosen long enough that an autovacuum in the way is cancelled by the statement's own timeout rather than by deadlock detection."
+    },
+    {
+      "file": "test/target/secret-version-redaction-online.test.ts",
+      "quote": "expect(await schemaOf(url)).toEqual({\n  ...base,\n  [VERSIONS]: { ...base[VERSIONS], columns: migrated[VERSIONS]!.columns },\n});",
+      "problem": "The rollback test asserts the wrong column set: after `down`, `secret_versions_v2` keeps the four new columns (per the README), so the expected schema must carry `migrated[VERSIONS].columns`, not `base[VERSIONS].columns`, otherwise the test would pass even if `down` wrongly dropped the columns it is supposed to keep.",
+      "change": "Change the expectation so the rolled-back schema is `base` with its columns replaced by `migrated[VERSIONS].columns`, matching the documented keep-the-columns behaviour."
+    },
+    {
+      "file": "test/target/secret-version-redaction-online.test.ts",
+      "quote": "const { sql, params } = oldWriters[0]!;\n    const written = await withClient(url, async (client) => {\n      await client.query(\"SET lock_timeout = '250ms'\");\n      let n = 0;\n      while (!progress.over) await client.query(sql, params!(++n));\n      return n;\n    });",
+      "problem": "The write-during-migration loop uses `params!(++n)`: if `params` is undefined the non-null assertion throws inside the loop, so the migration failure being observed could be masked by a test crash instead of a real lock-timeout result, weakening the test that writes are not held up.",
+      "change": "Guard the call so an undefined `params` is treated as `[]` rather than throwing, keeping the write loop alive for the whole migration window."
+    }
+  ]
+}

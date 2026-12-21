@@ -1,0 +1,23 @@
+{
+  "unit": "d20-token-indexes",
+  "round": 2,
+  "sha": "c057c5b15e05624ac28450c44900f9fb1fa4b99a",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "verdict": "send_back",
+  "sentBack": false,
+  "findings": [],
+  "dropped": [
+    {
+      "file": "target/token-indexes/migrations/20250710022434_add-index-for-access-token.ts",
+      "quote": "export async function down(knex: Knex): Promise<void> {\n  await withTimeouts(knex, async (client) => {\n    for (const { name } of INDEXES) {\n      await client.query(`DROP INDEX CONCURRENTLY IF EXISTS ${name}`);\n    }\n  });\n}",
+      "problem": "down runs DROP INDEX CONCURRENTLY while lock_timeout is 30 minutes, so if an open transaction blocks the drop it can wait up to half an hour instead of failing fast; the rollback then holds Knex's migration lock and blocks later migrations, and nothing retries it.",
+      "change": "Give down its own short lock_timeout (and keep statement_timeout at 30 minutes) so a blocked drop fails fast and leaves the migration lock free to retry."
+    },
+    {
+      "file": "target/token-indexes/migrations/20250710022434_add-index-for-access-token.ts",
+      "quote": "// iat means IdentityAccessToken\nconst INDEXES = [\n  { name: \"idx_iat_identity_id\", column: \"identityId\" },\n  { name: \"idx_iat_ua_client_secret_id\", column: \"identityUAClientSecretId\" },\n];",
+      "problem": "The comment says iat means IdentityAccessToken, but the second index is on identityUAClientSecretId, which is not an IdentityAccessToken column, so the comment misdescribes the index list.",
+      "change": "Change the comment to describe the two indexes without claiming both are IdentityAccessToken columns."
+    }
+  ]
+}

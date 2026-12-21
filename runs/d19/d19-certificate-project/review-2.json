@@ -1,0 +1,30 @@
+{
+  "unit": "d19-certificate-project",
+  "round": 2,
+  "sha": "ac04997c003037f7369b38111288eae86c43b965",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "verdict": "send_back",
+  "sentBack": false,
+  "findings": [
+    {
+      "file": "target/certificate-project/migrations/20250429203304_certificates-ca-relation-removal.ts",
+      "quote": "// Every step commits on its own, so no lock outlives it, and every step can be run again.",
+      "problem": "This comment is wrong: validateConstraint holds an AccessExclusiveLock while it scans the whole table, and that lock can outlive a single step and block writers for the duration of the scan.",
+      "change": "Remove or correct the claim that no lock outlives a step."
+    },
+    {
+      "file": "target/certificate-project/migrations/20250429203304_certificates-ca-relation-removal.ts",
+      "quote": "// This takes the foreign key with it, also when an interrupted run has not added one yet.",
+      "problem": "This comment is wrong: dropping the column drops the foreign key only if the key exists; if an interrupted run added the column but died before ensureConstraint ran, no foreign key exists to be taken with it.",
+      "change": "Rewrite the comment to state only that the column (and any foreign key attached to it) is dropped."
+    }
+  ],
+  "dropped": [
+    {
+      "file": "target/certificate-project/migrations/20250429203305_certificates-require-project.ts",
+      "quote": "export async function down(knex: Knex): Promise<void> {\n  if (!(await knex.schema.hasTable(TableName.Certificate))) return;\n  await withShortWaits(knex, async (trx) => {\n    await trx.raw(`ALTER TABLE \\\"certificates\\\" DROP CONSTRAINT IF EXISTS \\\"certificates_projectid_present\\\"`);\n    await trx.schema.alterTable(TableName.Certificate, (t) => {\n      t.setNullable(\"projectId\");\n    });\n  });\n}",
+      "problem": "The down migration drops only the helper check constraint, leaving the column NOT NULL. Rolling back to the previous release would leave writers that never send projectId hitting a NOT NULL column and failing with 23502; down must also drop the foreign key and the projectId column.",
+      "change": "Add dropping the foreign key constraint and the projectId column in down, mirroring the first migration's down."
+    }
+  ]
+}

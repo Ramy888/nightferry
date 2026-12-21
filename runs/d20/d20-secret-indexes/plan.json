@@ -1,0 +1,22 @@
+{
+  "unit": "d20-secret-indexes",
+  "round": 1,
+  "sha": "07cd1445574dc2801fd2b6044ad0aed12f2a70ec",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "risks": [
+    {
+      "statement": "await knex.schema.alterTable(TableName.Secret, (t) => { if (doesFolderIdExist && doesUserIdExist) t.index([\"folderId\", \"userId\"]); });",
+      "lock": "SHARE (taken by CREATE INDEX; held until transaction commit because Knex wraps migrations in a transaction by default)",
+      "blocks": "create-secret (INSERT) and update-secret (UPDATE); SHARE conflicts with the ROW EXCLUSIVE lock that INSERT/UPDATE need, so all writes to secrets stall while the index build runs",
+      "why": "The secrets table has 1,000,000 rows, so building a btree index on (folderId, userId) requires scanning the whole table and can take seconds to minutes; because the migration runs inside a transaction, the SHARE lock is not released until the migration commits, blocking writers for the entire build."
+    },
+    {
+      "statement": "await knex.schema.alterTable(TableName.Secret, (t) => { if (doesUserIdExist && doesFolderIdExist) t.dropIndex([\"folderId\", \"userId\"]); });",
+      "lock": "ACCESS EXCLUSIVE (taken by DROP INDEX)",
+      "blocks": "all access to secrets, including SELECT as well as INSERT/UPDATE; ACCESS EXCLUSIVE conflicts with every other lock mode",
+      "why": "DROP INDEX requires an exclusive lock on the table, so even readers are blocked until the drop finishes; on a 1M-row table the drop itself is quick but the lock still pauses the app briefly."
+    }
+  ],
+  "breaksRunningApp": [],
+  "approach": "Run the index creation non-concurrently is unsafe on a 1M-row table because it holds a SHARE lock (inside a transaction) that blocks create-secret and update-secret for the duration of the build. Instead, create the index outside a transaction using CREATE INDEX CONCURRENTLY so it only takes SHARE UPDATE EXCLUSIVE and does not block INSERT/UPDATE, and add the column-existence checks in plain SQL or a raw migration; for the down path use DROP INDEX CONCURRENTLY if supported, otherwise accept a brief ACCESS EXCLUSIVE pause during a low-traffic window. After a successful migration neither create-secret nor update-secret fails; they simply pay normal index-maintenance overhead on writes."
+}

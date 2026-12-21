@@ -1,0 +1,54 @@
+{
+  "unit": "n1-certificate-order-id",
+  "round": 2,
+  "sha": "ebf83ba09d067a43223b3798caf29e1e14b2db2a",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "verdict": "send_back",
+  "sentBack": true,
+  "findings": [
+    {
+      "file": "target/certificate-order-id/migrations/20260824173418_add-certificate-order-id.ts",
+      "quote": "async function orderBatch(trx: Knex.Transaction, page: number): Promise<number>",
+      "problem": "orderBatch never advances `page` while `picked > 0`, and it keeps re-locking the same certificates (FOR NO KEY UPDATE) even after they have been given an order, because the null filter only limits the candidate ids and the chain UPDATE has no null guard on the anchor branch. A concurrent app update that moves a renewed row onto this page while the batch holds its locks can put the batch and the app's trigger (FOR NO KEY UPDATE on the original) into a deadlock, and the migration step would hang until lock_timeout instead of committing its partial batch.",
+      "change": "Make orderBatch skip certificates that already have an order (e.g. re-check \"orderId\" IS NULL inside the chain update and drop rows that were filled by an earlier batch/trigger), and have it advance past a page once it has processed the null rows it found, so an interruption or concurrent write cannot leave it retrying the same locked rows forever."
+    },
+    {
+      "file": "target/certificate-order-id/migrations/20260824173418_add-certificate-order-id.ts",
+      "quote": "SET LOCAL enable_seqscan = off",
+      "problem": "The comment says a wrong guess would read the whole table for every batch, but the query has no index on orderId or ctid pages, so disabling seqscan forces an index scan that cannot satisfy the ctid range predicate and will either fall back to a seqscan anyway or fail to use a useful index; the setting does not achieve what the comment claims.",
+      "change": "Remove the SET LOCAL enable_seqscan = off line (or add a supporting index and keep the setting only if the chosen index is actually used)."
+    },
+    {
+      "file": "target/certificate-order-id/migrations/20260824173418_add-certificate-order-id.ts",
+      "quote": "NEW.\"orderId\" := COALESCE(original_order, NEW.\"orderId\");",
+      "problem": "The trigger treats a renewal as \"first\" whenever no sibling with the same renewedFromCertificateId exists at trigger time, but two concurrent inserts of renewals for the same original can both pass that check and both take the original's order, leaving two renewals with one order and violating the \"only the first renewal joins\" rule the README and test rely on.",
+      "change": "Serialize the choice with a row lock on the original certificate (or a unique partial index on one first renewal per original) so at most one renewal per original can adopt the original's order."
+    },
+    {
+      "file": "test/target/certificate-order-id-online.test.ts",
+      "quote": "const { agree, before: BASE, migrations, newWriters, oldWriters, seed } = certificateOrderId;",
+      "problem": "The test imports `newWriters` and `oldWriters` but the diff never shows certificateOrderId exporting them, and no app code exists for this target, so the test references bindings that may not exist and exercises a writer contract that cannot be verified from the change.",
+      "change": "Confirm certificateOrderId actually exports `agree`, `BASE`, `migrations`, `newWriters`, `oldWriters`, and `seed`; if any is missing, remove the unused imports and the side-by-side writer tests."
+    },
+    {
+      "file": "test/target/certificate-order-id-online.test.ts",
+      "quote": "for (let n = 1; n <= 20; n++) await write(client, oldWriters, n);",
+      "problem": "The blocked-write test only drives oldWriters while the migration holds a long lock; it never exercises newWriters concurrently, so it cannot show that the next release's writes pass while the migration is in flight.",
+      "change": "Add newWriters to the concurrent-write loop so the test covers both releases writing while the migration waits for locks."
+    }
+  ],
+  "dropped": [
+    {
+      "file": "target/certificate-order-id/migrations/20260824173418_add-certificate-order-id.ts",
+      "quote": "SELECT \"id\", ROW_NUMBER() OVER (PARTITION BY (ctid::text::point)[0] ORDER BY ctid) AS place FROM \"${TABLE}\" WHERE ctid >= ?::tid AND ctid < ?::tid AND \"orderId\" IS NULL",
+      "problem": "ctid is not a stable key: VACUUM/FULL, page splits, or any app update moves a row to a new page and new ctid, so a row can appear on two different walked pages or be skipped entirely when the walk resumes after an interruption; the migration's resumability depends on ctid staying put across steps.",
+      "change": "Do not rely on ctid as the resume key; track progress by a stable identifier (or re-scan with an orderId-null filter and accept re-processing) so an interrupted run cannot skip or double-handle certificates."
+    },
+    {
+      "file": "target/certificate-order-id/migrations/20260824173418_add-certificate-order-id.ts",
+      "quote": "// A full page has no room for the new version of a row, which then moves and needs a new entry in every index. So a batch changes a few rows per page: Postgres clears their old versions after the commit, and the next rows fit in that space.",
+      "problem": "The comment claims small batches keep rows in place because old versions are cleared after each commit, but HOT updates only avoid new index entries when the new version fits on the same page and no indexed column changes; adding orderId and setting it makes the row non-HOT for indexed columns regardless of batch size, so the claimed 2.4 GB vs 11 GB write comparison is not explained by batch size.",
+      "change": "Correct the comment to state the real reason small batches are used (shorter lock/wait time and less bloat per transaction) rather than the incorrect claim that they keep updates in place."
+    }
+  ]
+}

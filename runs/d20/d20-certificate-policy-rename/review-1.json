@@ -1,0 +1,53 @@
+{
+  "unit": "d20-certificate-policy-rename",
+  "round": 1,
+  "sha": "6ab29a6c66b5a1227ce086e58a49bf4b4b355c16",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "verdict": "send_back",
+  "sentBack": true,
+  "findings": [
+    {
+      "file": "target/certificate-policy-rename/migrations/20260112182952_rename-certificate-template-to-certificate-policy.ts",
+      "quote": "ids: `SELECT id FROM \"${PROFILES}\" WHERE \"certificatePolicyId\" IS NULL`,",
+      "problem": "The profile backfill list is captured after the foreign key is added, so any profile written by the running release after that snapshot is never listed or filled; fillListed never rebuilds an existing list, so a repeated run does not catch those profiles either.",
+      "change": "Capture the profile list from the current NULL rows on every run so profiles written by the app after the snapshot are still filled."
+    },
+    {
+      "file": "target/certificate-policy-rename/migrations/20260112182952_rename-certificate-template-to-certificate-policy.ts",
+      "quote": "`ALTER TABLE \"${PROFILES}\" DROP COLUMN IF EXISTS \"certificatePolicyId\"`",
+      "problem": "Down drops certificatePolicyId without first restoring certificateTemplateId from it, so a rollback discards the policy references the next release wrote to the new column.",
+      "change": "Before dropping the column in down, set certificateTemplateId = certificatePolicyId on profiles where the new column has a value."
+    },
+    {
+      "file": "target/certificate-policy-rename/contract/20260201000000_drop-certificate-template-names.ts",
+      "quote": "await trx.raw(`ALTER TABLE pki_certificate_profiles DROP COLUMN IF EXISTS \"certificateTemplateId\"`);",
+      "problem": "The contract drops the old column without copying certificatePolicyId into certificateTemplateId first, so once the column is gone there is no way to reconstruct the pre-migration state from the new column.",
+      "change": "In the contract up, set certificateTemplateId = certificatePolicyId where certificatePolicyId is not null before dropping certificateTemplateId."
+    },
+    {
+      "file": "target/certificate-policy-rename/online.ts",
+      "quote": "if (await trx.schema.hasTable(list)) return;",
+      "problem": "When a list table already exists from an interrupted run, fillListed returns without inserting ids, so source rows added after the list was created are never enqueued for backfill on a repeated run.",
+      "change": "When the list table already exists, insert any ids from the source query that are not already in the list."
+    },
+    {
+      "file": "target/certificate-policy-rename/sync.ts",
+      "quote": "// Triggers run in the order of their names, and this one has to come after \"pki_certificate_profiles_updatedAt\".",
+      "problem": "The comment claims a dependency on an \"pki_certificate_profiles_updatedAt\" trigger that this migration does not create, misrepresenting the trigger ordering.",
+      "change": "Remove or correct the comment so it no longer references a trigger this migration does not create."
+    },
+    {
+      "file": "target/certificate-policy-rename/migrations/20260112182952_rename-certificate-template-to-certificate-policy.ts",
+      "quote": "await trx.raw(`CREATE TABLE IF NOT EXISTS \"${POLICIES}\" (LIKE \"${TEMPLATES}\" INCLUDING ALL)`);",
+      "problem": "LIKE INCLUDING ALL copies constraints from the templates table under generated names while addConstraint then adds a separately named project foreign key, so a repeated run can fail or duplicate constraints that addConstraint never checks for.",
+      "change": "Check whether a project foreign key already exists on the policies table before adding it, matching the idempotent pattern used for the other constraints."
+    },
+    {
+      "file": "test/target/certificate-policy-online.test.ts",
+      "quote": "await expect(up()).rejects.toThrow(\"plug pulled\");",
+      "problem": "The interruption test asserts the first batch was copied but never checks that a template written by the app during the interruption is copied after resume, so it cannot detect the list-not-rebuilt gap.",
+      "change": "Insert a template via the old writers while the plug is pulled and assert it is present in pki_certificate_policies after the resumed run."
+    }
+  ],
+  "dropped": []
+}

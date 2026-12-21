@@ -1,0 +1,29 @@
+{
+  "unit": "n1-certificate-ca-version",
+  "round": 2,
+  "sha": "b9aa13ac406123c69aeb5441b8a1efce9d47d966",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "verdict": "send_back",
+  "sentBack": false,
+  "findings": [],
+  "dropped": [
+    {
+      "file": "target/certificate-ca-version/contract/20240802181856_drop-ca-cert-syncs.ts",
+      "quote": "export async function down(knex: Knex): Promise<void> {\n  for (const sync of SYNCS) await briefly(knex, (trx) => createSync(trx, sync));\n  for (const column of FILLS) await fill(knex, column);\n}",
+      "problem": "The contract down comment claims it brings the triggers back first so no row written during the fill is missed, but createSync runs CREATE OR REPLACE TRIGGER, which Postgres rejects; a trigger cannot be created with OR REPLACE (only replaced wholesale via DROP + CREATE, or replaced by redefining the function). So the down step cannot restore the triggers as written.",
+      "change": "Replace CREATE OR REPLACE TRIGGER in createSync with DROP TRIGGER IF EXISTS followed by CREATE TRIGGER so the contract down can actually restore the triggers."
+    },
+    {
+      "file": "target/certificate-ca-version/migrations/20240802181855_ca-cert-version.ts",
+      "quote": "export async function down(knex: Knex): Promise<void> {\n  await dropSyncs(knex);\n  for (const { table, name } of [...FOREIGN_KEYS].reverse()) {\n    // ACCESS EXCLUSIVE on both tables, for a change to the catalog only.\n    await briefly(knex, (trx) => trx.raw(`ALTER TABLE \"${table}\" DROP CONSTRAINT IF EXISTS \"${name}\"`));\n  }\n  await allowNull(knex, CERTIFICATE, \"caCertId\");\n  await allowNull(knex, AUTHORITY_CERT, \"caSecretId\");\n  await allowNull(knex, AUTHORITY_CERT, \"version\");\n}",
+      "problem": "The migration down drops only the three foreign keys but never drops the three NOT NULL check constraints (certificate_authority_certs_version_not_null, certificate_authority_certs_casecretid_not_null, certificates_cacertid_not_null) that requireValues added; after down the columns are nullable again but the checks remain, so the next release's writes can still fail with 23514 and the schema does not match upstream's down.",
+      "change": "Add DROP CONSTRAINT IF EXISTS for each requireValues check name (table_column_not_null) in down before or after allowNull so the checks are removed with the columns' nullability."
+    },
+    {
+      "file": "target/certificate-ca-version/migrations/20240802181855_ca-cert-version.ts",
+      "quote": "async function addColumns(knex: Knex): Promise<void> {\n  await briefly(knex, async (trx) => {\n    await trx.raw(`ALTER TABLE \"${AUTHORITY_CERT}\" ADD COLUMN IF NOT EXISTS \"version\" integer, ADD COLUMN IF NOT EXISTS \"caSecretId\" uuid`);\n    await createSync(trx, syncNamed(\"sync_certificate_authority_certs_to_version\"));\n    await createSync(trx, syncNamed(\"sync_certificate_authority_certs_to_casecretid\"));\n  });\n  await briefly(knex, (trx) => trx.raw(`ALTER TABLE \"${AUTHORITY}\" ADD COLUMN IF NOT EXISTS \"activeCaCertId\" uuid`));\n  await briefly(knex, (trx) => createSync(trx, syncNamed(\"sync_certificate_authority_certs_to_activecacertid\")));\n  await briefly(knex, async (trx) => {\n    await trx.raw(`ALTER TABLE \"${CERTIFICATE}\" ADD COLUMN IF NOT EXISTS \"caCertId\" uuid`);\n    await createSync(trx, syncNamed(\"sync_certificates_to_cacertid\"));\n  });\n}",
+      "problem": "addColumns creates the triggers immediately after adding each column, but if migration.up is re-run after an interruption that already created the triggers, CREATE OR REPLACE TRIGGER (invalid in Postgres) errors and the step cannot resume; the migration's resumability claim depends on createSync being repeatable.",
+      "change": "Make createSync idempotent by dropping the trigger and function if they exist before creating them (DROP TRIGGER IF EXISTS, DROP FUNCTION IF EXISTS, then CREATE FUNCTION and CREATE TRIGGER), so addColumns and the contract down can run again after an interruption."
+    }
+  ]
+}

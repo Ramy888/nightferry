@@ -1,0 +1,63 @@
+{
+  "unit": "d20-certificate-key-usages",
+  "round": 1,
+  "sha": "07cd1445574dc2801fd2b6044ad0aed12f2a70ec",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "risks": [
+    {
+      "statement": "await knex.schema.alterTable(TableName.CertificateTemplate, (tb) => {\n    if (!hasKeyUsagesCol) {\n      tb.specificType(\"keyUsages\", \"text[]\");\n    }\n\n    if (!hasExtendedKeyUsagesCol) {\n      tb.specificType(\"extendedKeyUsages\", \"text[]\");\n    }\n  });",
+      "lock": "SHARE ROW EXCLUSIVE on certificate_templates (ALTER TABLE ADD COLUMN)",
+      "blocks": "INSERT/UPDATE/DELETE on certificate_templates because they take ROW EXCLUSIVE, which conflicts with SHARE ROW EXCLUSIVE",
+      "why": "The migration adds columns to certificate_templates while create-template and update-template write to it constantly; the schema change blocks those writes until it completes (fast on 200 rows, but still blocking)."
+    },
+    {
+      "statement": "await knex(TableName.CertificateTemplate).update({\n      keyUsages: [CertKeyUsage.DIGITAL_SIGNATURE, CertKeyUsage.KEY_ENCIPHERMENT]\n    });",
+      "lock": "ROW EXCLUSIVE / row-level locks on all 200 rows of certificate_templates",
+      "blocks": "create-template and update-template because they contend for rows/pages on the same small table",
+      "why": "A full-table UPDATE on certificate_templates runs while the app is inserting and updating templates; with only 200 rows the lock time is short, but writers can still block or deadlock on the same rows."
+    },
+    {
+      "statement": "await knex(TableName.CertificateTemplate).update({\n      extendedKeyUsages: []\n    });",
+      "lock": "ROW EXCLUSIVE / row-level locks on all 200 rows of certificate_templates",
+      "blocks": "create-template and update-template for the same reason as the prior full-table update",
+      "why": "Another full-table UPDATE on certificate_templates while template writers are active; short but concurrent with application traffic."
+    },
+    {
+      "statement": "await knex.schema.alterTable(TableName.Certificate, (tb) => {\n    if (!doesCertTableHaveKeyUsages) {\n      tb.specificType(\"keyUsages\", \"text[]\");\n    }\n\n    if (!doesCertTableHaveExtendedKeyUsages) {\n      tb.specificType(\"extendedKeyUsages\", \"text[]\");\n    }\n  });",
+      "lock": "SHARE ROW EXCLUSIVE on certificates (ALTER TABLE ADD COLUMN)",
+      "blocks": "issue-certificate (INSERT) and revoke-certificate (UPDATE) because they take ROW EXCLUSIVE on certificates, which conflicts with SHARE ROW EXCLUSIVE",
+      "why": "Adding columns to certificates blocks all certificate writes. On 1,000,000 rows the catalog change itself is metadata-only, but the lock is held until the surrounding statements in the transaction finish, so inserts and revocations queue up."
+    },
+    {
+      "statement": "await knex(TableName.Certificate).update({\n      keyUsages: [CertKeyUsage.DIGITAL_SIGNATURE, CertKeyUsage.KEY_ENCIPHERMENT]\n    });",
+      "lock": "ROW EXCLUSIVE with row-level locks on all 1,000,000 rows of certificates",
+      "blocks": "issue-certificate and revoke-certificate because they insert/update rows in certificates and will conflict with row/page locks held by this mass UPDATE",
+      "why": "This updates every one of the 1,000,000 certificate rows while the app continuously inserts new certificates and revokes existing ones; it generates heavy bloat, holds row locks for a long time, and directly blocks issue-certificate and revoke-certificate."
+    },
+    {
+      "statement": "await knex(TableName.Certificate).update({\n      extendedKeyUsages: []\n    });",
+      "lock": "ROW EXCLUSIVE with row-level locks on all 1,000,000 rows of certificates",
+      "blocks": "issue-certificate and revoke-certificate for the same reason as the prior mass UPDATE",
+      "why": "A second full-table UPDATE on certificates compounds locking, bloat, and writer blocking on a hot table with 1,000,000 rows."
+    }
+  ],
+  "breaksRunningApp": [
+    {
+      "writer": "create-template",
+      "reason": "INSERT into certificate_templates is blocked by the SHARE ROW EXCLUSIVE ALTER TABLE lock and by the two full-table UPDATEs on the small template table."
+    },
+    {
+      "writer": "update-template",
+      "reason": "UPDATE on certificate_templates is blocked by the SHARE ROW EXCLUSIVE ALTER TABLE lock and by the full-table UPDATEs on certificate_templates."
+    },
+    {
+      "writer": "issue-certificate",
+      "reason": "INSERT into certificates is blocked by the SHARE ROW EXCLUSIVE ALTER TABLE lock and by the two mass UPDATEs touching all 1,000,000 certificate rows."
+    },
+    {
+      "writer": "revoke-certificate",
+      "reason": "UPDATE on certificates is blocked by the SHARE ROW EXCLUSIVE ALTER TABLE lock and by the mass UPDATEs that hold row locks across the whole certificates table."
+    }
+  ],
+  "approach": "Run the migration outside peak traffic or on a follower, and split it into safe steps: add each nullable column without a backfill first (using separate ALTER TABLE statements so each lock is brief), then backfill in small batched UPDATEs with a WHERE keyUsages IS NULL clause so only missing rows are touched and locks are released between batches. After the backfill is complete, set defaults/not-null constraints separately if needed. This avoids holding a long-running transaction over 1,000,000 rows and keeps the running writers unblocked."
+}

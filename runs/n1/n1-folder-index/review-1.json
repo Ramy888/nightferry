@@ -1,0 +1,23 @@
+{
+  "unit": "n1-folder-index",
+  "round": 1,
+  "sha": "4020a99061b969f02474f1ed0909d39e470b393e",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "verdict": "send_back",
+  "sentBack": false,
+  "findings": [],
+  "dropped": [
+    {
+      "file": "target/folder-index/migrations/20250319134021_recursive-folder-index.ts",
+      "quote": "// As upstream, nothing is done when either column is not there.\nasync function hasColumns(knex: Knex): Promise<boolean> {\n  const doesParentColumExist = await knex.schema.hasColumn(TableName.SecretFolder, \"parentId\");\n  const doesNameColumnExist = await knex.schema.hasColumn(TableName.SecretFolder, \"name\");\n  return doesParentColumExist && doesNameColumnExist;\n}",
+      "problem": "The variable `doesParentColumExist` is misspelled (`Colum` instead of `Column`), so a reader scanning the name cannot trust what it holds.",
+      "change": "Rename the variable to `doesParentColumnExist` so the name matches the column it checks."
+    },
+    {
+      "file": "test/target/folder-index-online.test.ts",
+      "quote": "await migration.up(db);\n    const finished = await schema();\n\n    await migration.up(db);\n\n    expect(await schema()).toEqual(finished);",
+      "problem": "The \"changes nothing when it runs again after it finished\" test compares the whole schema after a repeated no-op `up`, but `CREATE INDEX CONCURRENTLY IF NOT EXISTS` can leave behind a differently-named or leftover object from an earlier interrupted run that this test would not surface, so it does not actually assert idempotence of the index build itself.",
+      "change": "Replace the whole-schema comparison with an assertion that `indexValid()` is still true and that no additional index named like `secret_folders_parentid_name_index` appears after the repeat run."
+    }
+  ]
+}

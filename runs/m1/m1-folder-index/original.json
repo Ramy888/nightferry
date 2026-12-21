@@ -1,0 +1,671 @@
+{
+  "unit": "m1-folder-index",
+  "round": 1,
+  "sha": "07cd1445574dc2801fd2b6044ad0aed12f2a70ec",
+  "judged": {
+    "target": "folder-index",
+    "sha": "07cd1445574dc2801fd2b6044ad0aed12f2a70ec",
+    "rows": 1000000,
+    "verdict": "hurts",
+    "reasons": [
+      "update-folder was blocked for 923 ms (median of 3 runs), over the bound of 250 ms; writes waited on secret_folders (ShareLock)"
+    ],
+    "blockedMs": 922.8132920000003,
+    "boundMs": 250,
+    "runs": [
+      {
+        "durationMs": 954.7221250000002,
+        "baselineMaxMs": 7.022499999999923,
+        "longestBlockedWriteMs": 922.8132920000003,
+        "writers": {
+          "create-folder": {
+            "attempts": 6,
+            "successes": 6,
+            "errors": {},
+            "maxMs": 922.6318329999999,
+            "p50Ms": 0.3761670000003505,
+            "p99Ms": 922.6318329999999
+          },
+          "update-folder": {
+            "attempts": 6,
+            "successes": 6,
+            "errors": {},
+            "maxMs": 922.8132920000003,
+            "p50Ms": 0.4072080000000824,
+            "p99Ms": 922.8132920000003
+          }
+        },
+        "locks": {
+          "secret_folders": {
+            "mode": "ShareLock",
+            "maxWaitMs": 903.963
+          }
+        },
+        "rewrittenTables": [],
+        "writerErrors": {},
+        "overlap": {
+          "old:create-folder": {
+            "attempts": 488,
+            "successes": 488,
+            "errors": {},
+            "maxMs": 11.925958999999239,
+            "p50Ms": 0.4793330000002243,
+            "p99Ms": 2.052708999999595
+          },
+          "old:update-folder": {
+            "attempts": 489,
+            "successes": 489,
+            "errors": {},
+            "maxMs": 11.408166999999594,
+            "p50Ms": 0.4497080000001006,
+            "p99Ms": 2.2009589999997843
+          },
+          "new:create-folder": {
+            "attempts": 489,
+            "successes": 489,
+            "errors": {},
+            "maxMs": 11.480999999999767,
+            "p50Ms": 0.47641699999985576,
+            "p99Ms": 2.734292000000096
+          },
+          "new:update-folder": {
+            "attempts": 490,
+            "successes": 490,
+            "errors": {},
+            "maxMs": 6.152250000000095,
+            "p50Ms": 0.46004199999970297,
+            "p99Ms": 2.064542000000074
+          }
+        },
+        "agree": [
+          {
+            "name": "secret_folders has no invalid index",
+            "count": 0
+          },
+          {
+            "name": "the first 1,000 rows seeded into secret_folders are still there",
+            "count": 0
+          },
+          {
+            "name": "every parentId in secret_folders exists in secret_folders",
+            "count": 0
+          },
+          {
+            "name": "every folder is in the environment of its parent",
+            "count": 0
+          }
+        ],
+        "lostWrites": [],
+        "rows": {
+          "project_environments": 50,
+          "secret_folders": 1001315
+        },
+        "schema": {
+          "project_environments": {
+            "oid": 342147,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "secret_folders": {
+            "oid": 342153,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              },
+              "name": {
+                "number": 2,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "version": {
+                "number": 3,
+                "type": "integer",
+                "nullable": true,
+                "default": "1"
+              },
+              "createdAt": {
+                "number": 4,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "updatedAt": {
+                "number": 5,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "envId": {
+                "number": 6,
+                "type": "uuid",
+                "nullable": false,
+                "default": null
+              },
+              "parentId": {
+                "number": 7,
+                "type": "uuid",
+                "nullable": true,
+                "default": null
+              },
+              "isReserved": {
+                "number": 8,
+                "type": "boolean",
+                "nullable": true,
+                "default": "false"
+              },
+              "description": {
+                "number": 9,
+                "type": "character varying(255)",
+                "nullable": true,
+                "default": null
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              },
+              {
+                "definition": "btree (\"parentId\", name)",
+                "unique": false,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"envId\") REFERENCES project_environments(id) ON DELETE CASCADE",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"parentId\") REFERENCES secret_folders(id) ON DELETE CASCADE",
+                "validated": true
+              }
+            ],
+            "triggers": [
+              {
+                "definition": "BEFORE UPDATE ON public.secret_folders FOR EACH ROW EXECUTE FUNCTION on_update_timestamp()",
+                "enabled": true
+              }
+            ]
+          }
+        },
+        "outcome": {
+          "status": "completed"
+        },
+        "inserted": {
+          "secret_folders": 983
+        }
+      },
+      {
+        "durationMs": 1058.6271670000006,
+        "baselineMaxMs": 4.248791999999412,
+        "longestBlockedWriteMs": 1036.3145830000012,
+        "writers": {
+          "create-folder": {
+            "attempts": 6,
+            "successes": 6,
+            "errors": {},
+            "maxMs": 1036.2590840000012,
+            "p50Ms": 0.3383749999993597,
+            "p99Ms": 1036.2590840000012
+          },
+          "update-folder": {
+            "attempts": 6,
+            "successes": 6,
+            "errors": {},
+            "maxMs": 1036.3145830000012,
+            "p50Ms": 0.3135419999998703,
+            "p99Ms": 1036.3145830000012
+          }
+        },
+        "locks": {
+          "secret_folders": {
+            "mode": "ShareLock",
+            "maxWaitMs": 1029.177
+          }
+        },
+        "rewrittenTables": [],
+        "writerErrors": {},
+        "overlap": {
+          "old:create-folder": {
+            "attempts": 486,
+            "successes": 486,
+            "errors": {},
+            "maxMs": 11.105541999999332,
+            "p50Ms": 0.5097079999995913,
+            "p99Ms": 2.001541999999972
+          },
+          "old:update-folder": {
+            "attempts": 486,
+            "successes": 486,
+            "errors": {},
+            "maxMs": 9.436540999999124,
+            "p50Ms": 0.4889579999999114,
+            "p99Ms": 1.7472080000006827
+          },
+          "new:create-folder": {
+            "attempts": 487,
+            "successes": 487,
+            "errors": {},
+            "maxMs": 8.745957999999519,
+            "p50Ms": 0.4969170000003942,
+            "p99Ms": 1.8116250000002765
+          },
+          "new:update-folder": {
+            "attempts": 486,
+            "successes": 486,
+            "errors": {},
+            "maxMs": 11.83324999999968,
+            "p50Ms": 0.4821250000004511,
+            "p99Ms": 1.9090830000004644
+          }
+        },
+        "agree": [
+          {
+            "name": "secret_folders has no invalid index",
+            "count": 0
+          },
+          {
+            "name": "the first 1,000 rows seeded into secret_folders are still there",
+            "count": 0
+          },
+          {
+            "name": "every parentId in secret_folders exists in secret_folders",
+            "count": 0
+          },
+          {
+            "name": "every folder is in the environment of its parent",
+            "count": 0
+          }
+        ],
+        "lostWrites": [],
+        "rows": {
+          "project_environments": 50,
+          "secret_folders": 1001306
+        },
+        "schema": {
+          "project_environments": {
+            "oid": 342147,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "secret_folders": {
+            "oid": 342153,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              },
+              "name": {
+                "number": 2,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "version": {
+                "number": 3,
+                "type": "integer",
+                "nullable": true,
+                "default": "1"
+              },
+              "createdAt": {
+                "number": 4,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "updatedAt": {
+                "number": 5,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "envId": {
+                "number": 6,
+                "type": "uuid",
+                "nullable": false,
+                "default": null
+              },
+              "parentId": {
+                "number": 7,
+                "type": "uuid",
+                "nullable": true,
+                "default": null
+              },
+              "isReserved": {
+                "number": 8,
+                "type": "boolean",
+                "nullable": true,
+                "default": "false"
+              },
+              "description": {
+                "number": 9,
+                "type": "character varying(255)",
+                "nullable": true,
+                "default": null
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              },
+              {
+                "definition": "btree (\"parentId\", name)",
+                "unique": false,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"envId\") REFERENCES project_environments(id) ON DELETE CASCADE",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"parentId\") REFERENCES secret_folders(id) ON DELETE CASCADE",
+                "validated": true
+              }
+            ],
+            "triggers": [
+              {
+                "definition": "BEFORE UPDATE ON public.secret_folders FOR EACH ROW EXECUTE FUNCTION on_update_timestamp()",
+                "enabled": true
+              }
+            ]
+          }
+        },
+        "outcome": {
+          "status": "completed"
+        },
+        "inserted": {
+          "secret_folders": 979
+        }
+      },
+      {
+        "durationMs": 875.1923339999994,
+        "baselineMaxMs": 2.8416249999991123,
+        "longestBlockedWriteMs": 853.9286250000005,
+        "writers": {
+          "create-folder": {
+            "attempts": 6,
+            "successes": 6,
+            "errors": {},
+            "maxMs": 850.4365830000006,
+            "p50Ms": 0.2892499999998108,
+            "p99Ms": 850.4365830000006
+          },
+          "update-folder": {
+            "attempts": 6,
+            "successes": 6,
+            "errors": {},
+            "maxMs": 853.9286250000005,
+            "p50Ms": 0.31358299999919836,
+            "p99Ms": 853.9286250000005
+          }
+        },
+        "locks": {
+          "secret_folders": {
+            "mode": "ShareLock",
+            "maxWaitMs": 842.802
+          }
+        },
+        "rewrittenTables": [],
+        "writerErrors": {},
+        "overlap": {
+          "old:create-folder": {
+            "attempts": 499,
+            "successes": 499,
+            "errors": {},
+            "maxMs": 7.51954200000182,
+            "p50Ms": 0.46229200000016135,
+            "p99Ms": 2.918874999999389
+          },
+          "old:update-folder": {
+            "attempts": 500,
+            "successes": 500,
+            "errors": {},
+            "maxMs": 8.211000000002969,
+            "p50Ms": 0.35499999999956344,
+            "p99Ms": 2.3564580000020214
+          },
+          "new:create-folder": {
+            "attempts": 499,
+            "successes": 499,
+            "errors": {},
+            "maxMs": 4.657583000000159,
+            "p50Ms": 0.4585000000006403,
+            "p99Ms": 2.3184169999985897
+          },
+          "new:update-folder": {
+            "attempts": 501,
+            "successes": 501,
+            "errors": {},
+            "maxMs": 7.536040999999386,
+            "p50Ms": 0.38941699999850243,
+            "p99Ms": 2.3177919999980077
+          }
+        },
+        "agree": [
+          {
+            "name": "secret_folders has no invalid index",
+            "count": 0
+          },
+          {
+            "name": "the first 1,000 rows seeded into secret_folders are still there",
+            "count": 0
+          },
+          {
+            "name": "every parentId in secret_folders exists in secret_folders",
+            "count": 0
+          },
+          {
+            "name": "every folder is in the environment of its parent",
+            "count": 0
+          }
+        ],
+        "lostWrites": [],
+        "rows": {
+          "project_environments": 50,
+          "secret_folders": 1001330
+        },
+        "schema": {
+          "project_environments": {
+            "oid": 342147,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "secret_folders": {
+            "oid": 342153,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              },
+              "name": {
+                "number": 2,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "version": {
+                "number": 3,
+                "type": "integer",
+                "nullable": true,
+                "default": "1"
+              },
+              "createdAt": {
+                "number": 4,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "updatedAt": {
+                "number": 5,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "envId": {
+                "number": 6,
+                "type": "uuid",
+                "nullable": false,
+                "default": null
+              },
+              "parentId": {
+                "number": 7,
+                "type": "uuid",
+                "nullable": true,
+                "default": null
+              },
+              "isReserved": {
+                "number": 8,
+                "type": "boolean",
+                "nullable": true,
+                "default": "false"
+              },
+              "description": {
+                "number": 9,
+                "type": "character varying(255)",
+                "nullable": true,
+                "default": null
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              },
+              {
+                "definition": "btree (\"parentId\", name)",
+                "unique": false,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"envId\") REFERENCES project_environments(id) ON DELETE CASCADE",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"parentId\") REFERENCES secret_folders(id) ON DELETE CASCADE",
+                "validated": true
+              }
+            ],
+            "triggers": [
+              {
+                "definition": "BEFORE UPDATE ON public.secret_folders FOR EACH ROW EXECUTE FUNCTION on_update_timestamp()",
+                "enabled": true
+              }
+            ]
+          }
+        },
+        "outcome": {
+          "status": "completed"
+        },
+        "inserted": {
+          "secret_folders": 1004
+        }
+      }
+    ],
+    "startedAt": "2026-12-20T13:26:11.594Z",
+    "finishedAt": "2026-12-20T13:26:32.285Z",
+    "missing": [],
+    "loosened": [],
+    "destroyed": []
+  }
+}

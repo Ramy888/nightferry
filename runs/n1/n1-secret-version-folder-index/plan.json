@@ -1,0 +1,35 @@
+{
+  "unit": "n1-secret-version-folder-index",
+  "round": 1,
+  "sha": "21b77a89d2953c13ef3899bd5d6fccb13e809be0",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "risks": [
+    {
+      "statement": "await knex.schema.alterTable(TableName.SecretVersionV2, (t) => { t.index(\"folderId\"); });",
+      "lock": "SHARE (from CREATE INDEX on secret_versions_v2)",
+      "blocks": "INSERT/UPDATE/DELETE on secret_versions_v2 (ROW EXCLUSIVE locks), so app writes to that table queue behind the index build",
+      "why": "A plain CREATE INDEX holds a SHARE lock for the entire scan and sort of the table. SHARE conflicts with ROW EXCLUSIVE, so every insert into the 1,000,000-row table blocks until the index finishes, which can take seconds to minutes on a table this size."
+    },
+    {
+      "statement": "await knex.schema.alterTable(TableName.SecretVersionV2, (t) => { t.dropIndex(\"folderId\"); });",
+      "lock": "SHARE ROW EXCLUSIVE (from DROP INDEX on secret_versions_v2)",
+      "blocks": "INSERT/UPDATE/DELETE on secret_versions_v2 (ROW EXCLUSIVE) and other index builds",
+      "why": "DROP INDEX holds a SHARE ROW EXCLUSIVE lock on the table, which conflicts with ROW EXCLUSIVE writes, so the same app inserts are blocked while the index is removed."
+    }
+  ],
+  "breaksRunningApp": [
+    {
+      "writer": "create-secret-version",
+      "reason": "insert into secret_versions_v2 needs a ROW EXCLUSIVE lock on secret_versions_v2, which conflicts with the SHARE lock held by the migration's CREATE INDEX; the insert waits for the whole index build on 1,000,000 rows and can fail on statement_timeout."
+    },
+    {
+      "writer": "update-secret-version",
+      "reason": "insert into secret_versions_v2 needs a ROW EXCLUSIVE lock on secret_versions_v2, which conflicts with the SHARE lock held by the migration's CREATE INDEX; the insert waits for the whole index build on 1,000,000 rows and can fail on statement_timeout."
+    },
+    {
+      "writer": "update-secret",
+      "reason": "update secrets_v2 touches a different table (200,000 rows) and is not directly blocked by the index on secret_versions_v2; only indirect contention if connections pool exhausts while the other writers are stuck."
+    }
+  ],
+  "approach": "Use CREATE INDEX CONCURRENTLY (via raw SQL in the Knex migration) instead of alterTable t.index, so it takes SHARE UPDATE EXCLUSIVE and does not block inserts; pair it with IF NOT EXISTS / idempotent checks and a matching DROP INDEX CONCURRENTLY in down, and run during low traffic with statement_timeout/lock_timeout guardrails."
+}

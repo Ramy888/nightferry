@@ -1,0 +1,41 @@
+{
+  "unit": "d20-certificate-order-id",
+  "round": 1,
+  "sha": "f397559b7e38472a550f1005e01f18f57a04fb4e",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "verdict": "send_back",
+  "sentBack": false,
+  "findings": [],
+  "dropped": [
+    {
+      "file": "target/certificate-order-id/migrations/20260824173418_add-certificate-order-id.ts",
+      "quote": "await alterCertificates(knex, [\n    // gen_random_uuid() is volatile: given along with the new column, it would rewrite the whole table under the lock.\n    `ALTER TABLE \\\"${TableName.Certificate}\\\" ADD COLUMN IF NOT EXISTS \\\"orderId\\\" uuid`,\n    `ALTER TABLE \\\"${TableName.Certificate}\\\" ALTER COLUMN \\\"orderId\\\" SET DEFAULT gen_random_uuid()`,\n    ...KEEP_IN_STEP,\n  ]);",
+      "problem": "The down path drops the trigger before the column, so re-running down when the column is absent attempts to drop a trigger on a missing column inside an ACCESS EXCLUSIVE locked alter and fails instead of being idempotent.",
+      "change": "Make down idempotent by guarding the trigger drop with an information_schema check for the orderId column (or drop the column first), so a repeated down does not error."
+    },
+    {
+      "file": "target/certificate-order-id/migrations/20260824173419_backfill-certificate-order-id.ts",
+      "quote": "async function createQueue(knex: Knex, queue: string): Promise<void> {\n  if (await knex.schema.hasTable(queue)) return;",
+      "problem": "An interrupted run that created a queue table but stopped before runBackfill marks rows skips fillQueue entirely on retry, because hasTable is true, so the queue stays empty and the backfill never fills it.",
+      "change": "Only skip queue creation when the table is known to be fully populated; otherwise drop and recreate the queue, or run fillQueue whenever the table is empty, so an interrupted run can resume."
+    },
+    {
+      "file": "target/certificate-order-id/migrations/20260824173420_set-certificate-order-id-not-null.ts",
+      "quote": "export async function down(knex: Knex): Promise<void> {\n  await alterCertificates(knex, [\n    `${ALTER} DROP CONSTRAINT IF EXISTS ${CHECK}`,\n    `${ALTER} ALTER COLUMN \\\"orderId\\\" DROP NOT NULL`,\n  ]);\n}",
+      "problem": "down drops the check constraint even when it was never created by this migration's up (for example after a failed up that stopped before validation), leaving no not-null enforcement while pretending to reverse the step.",
+      "change": "Only drop the constraint and the not-null modifier when the column currently has a not-null constraint, so down is a true inverse of a completed up."
+    },
+    {
+      "file": "target/certificate-order-id/online.ts",
+      "quote": "export const alterCertificates = (knex: Knex, statements: string[], retry?: RetryOptions): Promise<void> =>\n  runLocked(\n    knex,\n    [\n      `LOCK TABLE \\\"${TableName.Certificate}\\\" IN SHARE UPDATE EXCLUSIVE MODE`,\n      \"SET LOCAL lock_timeout = '100ms'\",\n      \"SET LOCAL synchronous_commit = off\",\n      `LOCK TABLE \\\"${TableName.Certificate}\\\" IN ACCESS EXCLUSIVE MODE`,\n      ...statements,\n    ],\n    retry,\n  );",
+      "problem": "The comment says the weaker SHARE UPDATE EXCLUSIVE lock waits at most 100 ms and lets writes pass, but runLocked's PATIENT statement sets lock_timeout = '5s' before the share lock, so waiting for the share lock itself can block for up to 5 seconds behind another long-running lock holder.",
+      "change": "Set the 100 ms timeout before acquiring the SHARE UPDATE EXCLUSIVE lock too, or document that the initial share-lock wait can take up to 5 seconds."
+    },
+    {
+      "file": "test/target/certificate-order-id-online.test.ts",
+      "quote": "it(\"updates one row of every page before it comes back to a page for the next\", async () => {\n    await query(\"CREATE TABLE places AS SELECT id, (ctid::text::point)[0] AS page FROM certificates\");\n    await migrate();\n    expect(\n      await query(\n        `SELECT count(DISTINCT page)::int AS pages\n         FROM certificate_order_backfill_1 JOIN places ON places.id = \\\"certificateId\\\"\n         WHERE n <= 100`,\n      ),\n    ).toEqual([{ pages: 100 }]);\n  });",
+      "problem": "The test only checks the first 100 queue rows against 100 pages with 2000 rows, so it cannot detect that later batches abandon the one-row-per-neighbouring-page ordering and re-visit pages, which is the behaviour the migration is meant to guarantee.",
+      "change": "Check the page-spread property over the whole queue (for example compare pages touched in the first N rows versus later rows) rather than only the first 100 rows."
+    }
+  ]
+}

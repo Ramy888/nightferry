@@ -1,0 +1,17 @@
+{
+  "unit": "d20-metadata-certificate",
+  "round": 1,
+  "sha": "8d8c2aac083fd10b9e580b786dae19e0b2410a4b",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "verdict": "send_back",
+  "sentBack": true,
+  "findings": [
+    {
+      "file": "target/metadata-certificate/migrations/20260227211617_add-certificate-to-resource-metadata.ts",
+      "quote": "// The foreign keys have the names Knex gave them, the second cut to the 63 bytes Postgres keeps, so `dropForeign` finds them.",
+      "problem": "A comment that lies: the migration never calls `dropForeign`, and `resource_metadata_certificaterequestid_certificaterequestcreate` is exactly 63 bytes, not cut. If Knex generates a different truncated/hashed name, `down` will look for constraints that do not exist and the rollback will leave orphan constraints behind.",
+      "change": "Replace the comment with an accurate statement that `down` relies on column drops cascading to the foreign-key constraints, and that the names in `LINKS` must match what Knex actually generates."
+    }
+  ],
+  "dropped": []
+}

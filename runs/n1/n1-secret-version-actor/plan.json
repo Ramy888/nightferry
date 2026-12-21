@@ -1,0 +1,35 @@
+{
+  "unit": "n1-secret-version-actor",
+  "round": 1,
+  "sha": "df880c60cbfeef3e337be311d8965ab0d55a05ef",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "risks": [
+    {
+      "statement": "await knex.schema.alterTable(TableName.SecretVersionV2, (t) => { if (!hasSecretVersionV2UserActorId) { t.uuid(\"userActorId\"); t.foreign(\"userActorId\").references(\"id\").inTable(TableName.Users); } if (!hasSecretVersionV2IdentityActorId) { t.uuid(\"identityActorId\"); t.foreign(\"identityActorId\").references(\"id\").inTable(TableName.Identity); } if (!hasSecretVersionV2ActorType) { t.string(\"actorType\"); } });",
+      "lock": "ACCESS EXCLUSIVE on secret_versions_v2 (one ALTER TABLE adding 3 columns + 2 FK constraints; FK validation scans the 1M-row table and takes SHARE ROW EXCLUSIVE on users and identity)",
+      "blocks": "create-secret-version, update-secret-version, and any SELECT on secret_versions_v2 while the ALTER TABLE runs; the FK validation also blocks writes on users/identity",
+      "why": "ADD COLUMN plus ADD CONSTRAINT FOREIGN KEY requires ACCESS EXCLUSIVE on secret_versions_v2. On a 1,000,000-row table this is held for the duration of catalog changes plus FK validation (scanning existing rows against users/identity), so concurrent INSERTs into secret_versions_v2 queue behind it and once granted they block new reads/writes. After migration, new rows can be inserted with NULL userActorId/identityActorId because the columns are nullable, so existing INSERT writers do not fail immediately."
+    },
+    {
+      "statement": "await knex.schema.alterTable(TableName.SecretVersionV2, (t) => { if (hasSecretVersionV2UserActorId) { t.dropColumn(\"userActorId\"); } if (hasSecretVersionV2IdentityActorId) { t.dropColumn(\"identityActorId\"); } if (hasSecretVersionV2ActorType) { t.dropColumn(\"actorType\"); } });",
+      "lock": "ACCESS EXCLUSIVE on secret_versions_v2",
+      "blocks": "create-secret-version, update-secret-version, and any SELECT on secret_versions_v2 while the ALTER TABLE runs",
+      "why": "DROP COLUMN requires ACCESS EXCLUSIVE on secret_versions_v2; on a 1,000,000-row table this blocks all concurrent access to that table for the duration of the operation."
+    }
+  ],
+  "breaksRunningApp": [
+    {
+      "writer": "create-secret-version",
+      "reason": "INSERT into secret_versions_v2 waits behind the migration's ACCESS EXCLUSIVE lock and may time out; after migration it continues to work because userActorId/identityActorId are nullable and are not in the INSERT column list."
+    },
+    {
+      "writer": "update-secret-version",
+      "reason": "INSERT into secret_versions_v2 waits behind the migration's ACCESS EXCLUSIVE lock and may time out; after migration it continues to work because userActorId/identityActorId are nullable and are not in the INSERT column list."
+    },
+    {
+      "writer": "update-secret",
+      "reason": "UPDATE on secrets_v2 does not touch secret_versions_v2, users, or identity, so it is not blocked by this migration and does not break after it."
+    }
+  ],
+  "approach": "Run the migration on a replica or use a multi-step, online-safe procedure: add the three columns as nullable without foreign keys first (fast catalog-only change), backfill if needed, then add the foreign keys with NOT VALID and validate them separately, or validate during low traffic; avoid adding validated FKs to a 1M-row table under ACCESS EXCLUSIVE while the app is writing. Alternatively run during a maintenance window or use logical replication / pg_online_schema_change style tooling."
+}

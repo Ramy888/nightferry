@@ -1,0 +1,23 @@
+{
+  "unit": "d19-secret-version-folder-index",
+  "round": 1,
+  "sha": "1fef5c3d89b19faf3c8dbc30c0cdf3c32d8a8658",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "verdict": "send_back",
+  "sentBack": true,
+  "findings": [
+    {
+      "file": "target/secret-version-folder-index/migrations/20241213122320_add-index-for-secret-version-v2-folder.ts",
+      "quote": "// The name Knex gives `t.index(\"folderId\")`, so the schema is the one upstream's migration leaves.",
+      "problem": "The comment states the index name is what Knex generates for t.index(\"folderId\"), but Knex's generated name for a camelCase column is not simply lowercased to `folderid`; the name is hard-coded elsewhere and this comment misstates where it comes from.",
+      "change": "Remove or correct the comment so it does not claim the hard-coded name is produced by Knex."
+    },
+    {
+      "file": "test/target/secret-version-folder-index-migration.test.ts",
+      "quote": "expect((await client.query(sql, params?.(n))).rowCount, name).toBe(1);",
+      "problem": "The write helper relies on `rowCount` to confirm each insert, but it never checks that `folderId` was actually stored, so a writer that silently stopped writing the new column would still pass.",
+      "change": "Assert that the written row's folderId is present (or that the affected column appears in the result), not merely that one row was inserted."
+    }
+  ],
+  "dropped": []
+}

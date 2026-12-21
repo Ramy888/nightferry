@@ -1,0 +1,36 @@
+{
+  "unit": "n1-token-auth-method",
+  "round": 2,
+  "sha": "3335d6348b260181e56179d4b1743a356b4e7b4f",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "verdict": "send_back",
+  "sentBack": false,
+  "findings": [
+    {
+      "file": "target/token-auth-method/migrations/20241014084900_identity-multiple-auth-methods.ts",
+      "quote": "// ACCESS EXCLUSIVE, for a change to the catalog only: NOT VALID reads no row.",
+      "problem": "The comment misdescribes the lock: ADD CONSTRAINT ... NOT VALID on an existing table takes SHARE ROW EXCLUSIVE, not ACCESS EXCLUSIVE, and it blocks concurrent ALTER TABLE and other strong locks even though it reads no rows.",
+      "change": "Correct the comment to state the actual lock level (SHARE ROW EXCLUSIVE) and why it is still briefly taken under lock_timeout."
+    },
+    {
+      "file": "target/token-auth-method/migrations/20241014084900_identity-multiple-auth-methods.ts",
+      "quote": "await trx.raw(`ALTER TABLE \"${TOKENS}\" ALTER COLUMN \"authMethod\" DROP NOT NULL`);",
+      "problem": "down drops NOT NULL unconditionally whenever the column exists, even when the column never had NOT NULL (e.g. down run directly on the pre-migration schema, or a partial state), which is a needless catalog rewrite on a possibly busy table.",
+      "change": "Guard the DROP NOT NULL with a check that the column is currently nullable-only when it actually has a not-null constraint, or skip down's column change unless NOT NULL is present."
+    },
+    {
+      "file": "test/target/token-auth-method-online.test.ts",
+      "quote": "expect(Object.values(await methods())).toContain(null);",
+      "problem": "The side-by-side test asserts that after down, a login by the running release writes a token with null authMethod, but it never checks the identity being logged into actually lacks an authMethod, so the null is not evidence the release writes the old shape.",
+      "change": "Seed that login's identity without an authMethod (or assert the written token's identity has null authMethod) so the test genuinely exercises the old release writing without an auth method."
+    }
+  ],
+  "dropped": [
+    {
+      "file": "target/token-auth-method/migrations/20241014084900_identity-multiple-auth-methods.ts",
+      "quote": "The trigger covers every token written since step 1, so one walk suffices.",
+      "problem": "The README claim that one walk suffices is wrong for the running release: logins write tokens with authMethod taken from the identity at login time, so a token inserted while an identity still lacks an auth method can be left NULL in a region of the id space the walk already passed, and nothing revisits it; one walk does not suffice.",
+      "change": "Either make the backfill idempotent by scanning for remaining NULL authMethod rows until none remain (not merely one id-ordered walk), or document that the migration can fail at VALIDATE and must be re-run after identities acquire auth methods."
+    }
+  ]
+}

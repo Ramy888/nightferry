@@ -1,0 +1,23 @@
+{
+  "unit": "d20-token-auth-method",
+  "round": 1,
+  "sha": "df28ba9ac8449faa7a4253bac7dc04bc905eefdc",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "verdict": "send_back",
+  "sentBack": true,
+  "findings": [
+    {
+      "file": "target/token-auth-method/migrations/20241014084900_identity-multiple-auth-methods.ts",
+      "quote": "// Every step can be repeated, so a run that was interrupted is finished by running it again.",
+      "problem": "The backfill is not idempotent-safe after an interruption: it always restarts paging from the first row, so a partial run re-scans already-filled pages instead of resuming where it stopped, which on a large table can leave it still running when the judge stops it.",
+      "change": "Make the backfill resume from the last processed page (for example by recording progress or by paging only over rows whose authMethod is still null) so an interrupted run can continue instead of starting over."
+    },
+    {
+      "file": "target/token-auth-method/migrations/20241014084900_identity-multiple-auth-methods.ts",
+      "quote": "// In one transaction: a login between the two would find the column required and nothing to fill it.",
+      "problem": "The comment claims the two changeTable calls are one transaction, but each changeTable runs in its own transaction, so a login can run between dropping the identity cascade trigger and dropping the fill trigger/column.",
+      "change": "Remove or correct the comment so it does not claim atomicity across the two separate changeTable calls."
+    }
+  ],
+  "dropped": []
+}

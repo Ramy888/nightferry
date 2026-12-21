@@ -1,0 +1,23 @@
+{
+  "unit": "n1-certificate-key-usages",
+  "round": 1,
+  "sha": "4ac1d88b1fb50c5f9e4a87ce2785d94ec721ddfe",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "verdict": "send_back",
+  "sentBack": false,
+  "findings": [],
+  "dropped": [
+    {
+      "file": "target/certificate-key-usages/migrations/20240910070128_add-pki-key-usages.ts",
+      "quote": "// Leaves the columns and their usages in place: no migration here drops a column. The running release goes on without\n// the triggers, as it did before.\nexport async function down(knex: Knex): Promise<void> {\n  await dropDefaults(knex);\n}",
+      "problem": "down only drops the default triggers and never removes the keyUsages/extendedKeyUsages columns, so rolling back the migration leaves the two new columns in place although the migration's purpose was to add them; nothing in the file or its comments states that column removal is intentionally deferred to a later step.",
+      "change": "Either make down drop the two columns (matching the original migration's rollback and the migration's stated purpose) or document in a comment that column removal is intentionally deferred to a later step and that down only removes the defaults."
+    },
+    {
+      "file": "target/certificate-key-usages/contract/20240910070129_drop-pki-key-usage-defaults.ts",
+      "quote": "// A person signs and runs it, once no running release writes a template or a certificate without its usages: from then\n// on such a row keeps NULL usages, as it does with upstream's migration.",
+      "problem": "The contract's down re-creates the triggers and then backfills rows where both columns are NULL, but rows that already have one column set (for example a next-release row whose extendedKeyUsages is deliberately left NULL) are not touched, so after down those rows keep a NULL column while the trigger only fires when both columns are NULL; the comment's claim that down restores the previous behaviour is therefore not true for partially-populated rows.",
+      "change": "Make contract.down's fill also backfill rows where either column is NULL, or correct the comment to say that only fully-empty rows are refilled."
+    }
+  ]
+}

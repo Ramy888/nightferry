@@ -1,0 +1,39 @@
+{
+  "unit": "n1-certificate-policy-rename",
+  "round": 1,
+  "sha": "215e977ed95b49b3b1381a5265a26b1c29ca7bca",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "risks": [
+    {
+      "statement": "await knex.schema.renameTable(TableName.PkiCertificateTemplateV2, TableName.PkiCertificatePolicy);",
+      "lock": "ACCESS EXCLUSIVE on pki_certificate_templates_v2 (100k rows)",
+      "blocks": "create-policy and update-policy (inserts and updates on pki_certificate_templates_v2), plus any other readers/writers",
+      "why": "RENAME TABLE requires ACCESS EXCLUSIVE, which conflicts with every other lock mode. The lock is held for the entire duration of the rename statement. Although a pure metadata rename on a 100k-row table is fast, any concurrent statement waiting on the queue piles up behind it, and new queries to that table block until it releases."
+    },
+    {
+      "statement": "await knex.schema.alterTable(TableName.PkiCertificateProfile, (t) => { t.renameColumn(\"certificateTemplateId\", \"certificatePolicyId\"); });",
+      "lock": "ACCESS EXCLUSIVE on pki_certificate_profiles (100k rows)",
+      "blocks": "create-profile and update-profile (inserts and updates on pki_certificate_profiles referencing certificateTemplateId), plus any other readers/writers",
+      "why": "ALTER TABLE ... RENAME COLUMN requires ACCESS EXCLUSIVE on the table. It conflicts with all concurrent access, so inserts and updates to pki_certificate_profiles block for the duration of the statement. Like the rename, it is metadata-only and quick on 100k rows, but it still serializes against all traffic to that table."
+    }
+  ],
+  "breaksRunningApp": [
+    {
+      "writer": "create-policy",
+      "reason": "After up() runs, the table pki_certificate_templates_v2 no longer exists (renamed to pki_certificate_policy), so the INSERT into pki_certificate_templates_v2 fails with \"relation does not exist\""
+    },
+    {
+      "writer": "update-policy",
+      "reason": "After up() runs, the table pki_certificate_templates_v2 no longer exists (renamed to pki_certificate_policy), so the UPDATE on pki_certificate_templates_v2 fails with \"relation does not exist\""
+    },
+    {
+      "writer": "create-profile",
+      "reason": "After up() runs, the column certificateTemplateId no longer exists on pki_certificate_profiles (renamed to certificatePolicyId), so the INSERT referencing certificateTemplateId fails with \"column does not exist\""
+    },
+    {
+      "writer": "update-profile",
+      "reason": "After up() runs, the column certificateTemplateId no longer exists on pki_certificate_profiles (renamed to certificatePolicyId), so the UPDATE setting certificateTemplateId fails with \"column does not exist\""
+    }
+  ],
+  "approach": "Do not rename objects in place while the app keeps writing. For the column, add a new nullable certificatePolicyId column, backfill it from certificateTemplateId, add a trigger to keep both in sync, deploy app code that writes to the new column (and reads from it), then drop the old column in a later migration once old code is gone. For the table, either keep the old table and create pki_certificate_policy as a view (or new table with a migration path using views for backward compatibility), or coordinate a maintenance window with app downtime. Use lock_timeout/statement_timeout and run during low traffic to minimize blast radius if an ACCESS EXCLUSIVE lock is unavoidable."
+}

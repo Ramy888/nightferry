@@ -1,0 +1,763 @@
+{
+  "unit": "d19-event-outbox",
+  "round": 1,
+  "sha": "ddba7816befd20fa20dbb7e48547037112b10efd",
+  "judged": {
+    "target": "event-outbox",
+    "sha": "ddba7816befd20fa20dbb7e48547037112b10efd",
+    "rows": 1000000,
+    "verdict": "hurts",
+    "reasons": [
+      "destroyed: column event_outbox.idempotencyKey is gone; this needs a person's signature"
+    ],
+    "blockedMs": 184.79558300000645,
+    "boundMs": 250,
+    "runs": [
+      {
+        "durationMs": 8082.248165999999,
+        "baselineMaxMs": 15.75487499999997,
+        "longestBlockedWriteMs": 188.25570899999911,
+        "writers": {
+          "insert": {
+            "attempts": 1147,
+            "successes": 1147,
+            "errors": {},
+            "maxMs": 187.54891700000007,
+            "p50Ms": 0.50262500000008,
+            "p99Ms": 7.84616700000015
+          },
+          "claim": {
+            "attempts": 1144,
+            "successes": 1144,
+            "errors": {},
+            "maxMs": 188.25570899999911,
+            "p50Ms": 0.5657919999994192,
+            "p99Ms": 8.169875000001412
+          },
+          "settle": {
+            "attempts": 1141,
+            "successes": 1141,
+            "errors": {},
+            "maxMs": 188.10775000000103,
+            "p50Ms": 0.5505000000011933,
+            "p99Ms": 8.138083999998344
+          }
+        },
+        "locks": {
+          "event_outbox": {
+            "mode": "AccessExclusiveLock",
+            "maxWaitMs": 185.754
+          }
+        },
+        "rewrittenTables": [],
+        "writerErrors": {},
+        "overlap": {
+          "old:insert": {
+            "attempts": 470,
+            "successes": 470,
+            "errors": {},
+            "maxMs": 16.544707999999446,
+            "p50Ms": 0.49962500000037835,
+            "p99Ms": 1.138875000000553
+          },
+          "old:claim": {
+            "attempts": 468,
+            "successes": 468,
+            "errors": {},
+            "maxMs": 4.041124999999738,
+            "p50Ms": 0.7550410000003467,
+            "p99Ms": 2.4615839999987656
+          },
+          "old:settle": {
+            "attempts": 469,
+            "successes": 469,
+            "errors": {},
+            "maxMs": 13.178291999998692,
+            "p50Ms": 0.7127499999987776,
+            "p99Ms": 1.8074580000011338
+          },
+          "new:insert": {
+            "attempts": 471,
+            "successes": 471,
+            "errors": {},
+            "maxMs": 16.521333999999115,
+            "p50Ms": 0.49691600000005565,
+            "p99Ms": 1.0387919999993755
+          },
+          "new:claim": {
+            "attempts": 468,
+            "successes": 468,
+            "errors": {},
+            "maxMs": 16.64087499999914,
+            "p50Ms": 0.7513749999998254,
+            "p99Ms": 1.4881249999998545
+          },
+          "new:settle": {
+            "attempts": 468,
+            "successes": 468,
+            "errors": {},
+            "maxMs": 16.527624999998807,
+            "p50Ms": 0.7198339999995369,
+            "p99Ms": 2.300041999998939
+          }
+        },
+        "agree": [
+          {
+            "name": "every outbox row has an eventId",
+            "count": 0
+          }
+        ],
+        "lostWrites": [],
+        "rows": {
+          "event_outbox": 1002404
+        },
+        "schema": {
+          "event_outbox": {
+            "oid": 55493,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "bigint",
+                "nullable": false,
+                "default": "nextval('event_outbox_id_seq'::regclass)"
+              },
+              "consumer": {
+                "number": 2,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "eventType": {
+                "number": 3,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "payload": {
+                "number": 4,
+                "type": "jsonb",
+                "nullable": false,
+                "default": null
+              },
+              "occurredAt": {
+                "number": 6,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "status": {
+                "number": 7,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": "'pending'::character varying"
+              },
+              "attempts": {
+                "number": 8,
+                "type": "integer",
+                "nullable": false,
+                "default": "0"
+              },
+              "nextRetryAt": {
+                "number": 9,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "lockedAt": {
+                "number": 10,
+                "type": "timestamp with time zone",
+                "nullable": true,
+                "default": null
+              },
+              "lockToken": {
+                "number": 11,
+                "type": "uuid",
+                "nullable": true,
+                "default": null
+              },
+              "lastError": {
+                "number": 12,
+                "type": "text",
+                "nullable": true,
+                "default": null
+              },
+              "createdAt": {
+                "number": 13,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "updatedAt": {
+                "number": 14,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "eventId": {
+                "number": 15,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              },
+              {
+                "definition": "btree (consumer, id, \"nextRetryAt\") WHERE ((status)::text = ANY ((ARRAY['pending'::character varying, 'retry'::character varying])::text[]))",
+                "unique": false,
+                "valid": true
+              },
+              {
+                "definition": "btree (\"lockedAt\") WHERE ((status)::text = 'processing'::text)",
+                "unique": false,
+                "valid": true
+              },
+              {
+                "definition": "btree (consumer, \"occurredAt\") WHERE ((status)::text = ANY ((ARRAY['pending'::character varying, 'retry'::character varying, 'processing'::character varying])::text[]))",
+                "unique": false,
+                "valid": true
+              },
+              {
+                "definition": "btree (\"updatedAt\") WHERE ((status)::text = ANY ((ARRAY['delivered'::character varying, 'failed'::character varying])::text[]))",
+                "unique": false,
+                "valid": true
+              },
+              {
+                "definition": "btree (consumer, \"eventId\")",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "check",
+                "definition": "CHECK (((status)::text = ANY ((ARRAY['pending'::character varying, 'processing'::character varying, 'retry'::character varying, 'delivered'::character varying, 'failed'::character varying])::text[])))",
+                "validated": true
+              },
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": [
+              {
+                "definition": "BEFORE UPDATE ON public.event_outbox FOR EACH ROW EXECUTE FUNCTION on_update_timestamp()",
+                "enabled": true
+              }
+            ]
+          }
+        },
+        "outcome": {
+          "status": "completed"
+        },
+        "inserted": {
+          "event_outbox": 2088
+        }
+      },
+      {
+        "durationMs": 7734.861708,
+        "baselineMaxMs": 4.150166999999783,
+        "longestBlockedWriteMs": 183.24254199999996,
+        "writers": {
+          "insert": {
+            "attempts": 1174,
+            "successes": 1174,
+            "errors": {},
+            "maxMs": 182.80387500000143,
+            "p50Ms": 0.5352500000008149,
+            "p99Ms": 1.3028750000012224
+          },
+          "claim": {
+            "attempts": 1159,
+            "successes": 1159,
+            "errors": {},
+            "maxMs": 183.24254199999996,
+            "p50Ms": 0.6980839999996533,
+            "p99Ms": 1.5257500000006985
+          },
+          "settle": {
+            "attempts": 1158,
+            "successes": 1158,
+            "errors": {},
+            "maxMs": 182.94124999999985,
+            "p50Ms": 0.6781669999982114,
+            "p99Ms": 1.5738750000018626
+          }
+        },
+        "locks": {
+          "event_outbox": {
+            "mode": "AccessExclusiveLock",
+            "maxWaitMs": 175.595
+          }
+        },
+        "rewrittenTables": [],
+        "writerErrors": {},
+        "overlap": {
+          "old:insert": {
+            "attempts": 471,
+            "successes": 471,
+            "errors": {},
+            "maxMs": 1.1928329999973357,
+            "p50Ms": 0.5148750000007567,
+            "p99Ms": 0.9796659999992698
+          },
+          "old:claim": {
+            "attempts": 469,
+            "successes": 469,
+            "errors": {},
+            "maxMs": 3.432541999998648,
+            "p50Ms": 0.7746250000018335,
+            "p99Ms": 1.4738330000000133
+          },
+          "old:settle": {
+            "attempts": 470,
+            "successes": 470,
+            "errors": {},
+            "maxMs": 3.754917000002024,
+            "p50Ms": 0.7666250000002037,
+            "p99Ms": 1.2726670000010927
+          },
+          "new:insert": {
+            "attempts": 472,
+            "successes": 472,
+            "errors": {},
+            "maxMs": 1.4146250000012515,
+            "p50Ms": 0.5081669999999576,
+            "p99Ms": 1.1575830000001588
+          },
+          "new:claim": {
+            "attempts": 469,
+            "successes": 469,
+            "errors": {},
+            "maxMs": 3.6118339999993623,
+            "p50Ms": 0.7965000000003783,
+            "p99Ms": 1.377582999997685
+          },
+          "new:settle": {
+            "attempts": 469,
+            "successes": 469,
+            "errors": {},
+            "maxMs": 3.6651249999995343,
+            "p50Ms": 0.7689170000012382,
+            "p99Ms": 1.2868750000016007
+          }
+        },
+        "agree": [
+          {
+            "name": "every outbox row has an eventId",
+            "count": 0
+          }
+        ],
+        "lostWrites": [],
+        "rows": {
+          "event_outbox": 1002441
+        },
+        "schema": {
+          "event_outbox": {
+            "oid": 55493,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "bigint",
+                "nullable": false,
+                "default": "nextval('event_outbox_id_seq'::regclass)"
+              },
+              "consumer": {
+                "number": 2,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "eventType": {
+                "number": 3,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "payload": {
+                "number": 4,
+                "type": "jsonb",
+                "nullable": false,
+                "default": null
+              },
+              "occurredAt": {
+                "number": 6,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "status": {
+                "number": 7,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": "'pending'::character varying"
+              },
+              "attempts": {
+                "number": 8,
+                "type": "integer",
+                "nullable": false,
+                "default": "0"
+              },
+              "nextRetryAt": {
+                "number": 9,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "lockedAt": {
+                "number": 10,
+                "type": "timestamp with time zone",
+                "nullable": true,
+                "default": null
+              },
+              "lockToken": {
+                "number": 11,
+                "type": "uuid",
+                "nullable": true,
+                "default": null
+              },
+              "lastError": {
+                "number": 12,
+                "type": "text",
+                "nullable": true,
+                "default": null
+              },
+              "createdAt": {
+                "number": 13,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "updatedAt": {
+                "number": 14,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "eventId": {
+                "number": 15,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              },
+              {
+                "definition": "btree (consumer, id, \"nextRetryAt\") WHERE ((status)::text = ANY ((ARRAY['pending'::character varying, 'retry'::character varying])::text[]))",
+                "unique": false,
+                "valid": true
+              },
+              {
+                "definition": "btree (\"lockedAt\") WHERE ((status)::text = 'processing'::text)",
+                "unique": false,
+                "valid": true
+              },
+              {
+                "definition": "btree (consumer, \"occurredAt\") WHERE ((status)::text = ANY ((ARRAY['pending'::character varying, 'retry'::character varying, 'processing'::character varying])::text[]))",
+                "unique": false,
+                "valid": true
+              },
+              {
+                "definition": "btree (\"updatedAt\") WHERE ((status)::text = ANY ((ARRAY['delivered'::character varying, 'failed'::character varying])::text[]))",
+                "unique": false,
+                "valid": true
+              },
+              {
+                "definition": "btree (consumer, \"eventId\")",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "check",
+                "definition": "CHECK (((status)::text = ANY ((ARRAY['pending'::character varying, 'processing'::character varying, 'retry'::character varying, 'delivered'::character varying, 'failed'::character varying])::text[])))",
+                "validated": true
+              },
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": [
+              {
+                "definition": "BEFORE UPDATE ON public.event_outbox FOR EACH ROW EXECUTE FUNCTION on_update_timestamp()",
+                "enabled": true
+              }
+            ]
+          }
+        },
+        "outcome": {
+          "status": "completed"
+        },
+        "inserted": {
+          "event_outbox": 2117
+        }
+      },
+      {
+        "durationMs": 7762.465208000001,
+        "baselineMaxMs": 2.5918749999982538,
+        "longestBlockedWriteMs": 184.79558300000645,
+        "writers": {
+          "insert": {
+            "attempts": 1163,
+            "successes": 1163,
+            "errors": {},
+            "maxMs": 184.42949999999837,
+            "p50Ms": 0.5488750000004075,
+            "p99Ms": 1.3247919999994338
+          },
+          "claim": {
+            "attempts": 1160,
+            "successes": 1160,
+            "errors": {},
+            "maxMs": 184.79558300000645,
+            "p50Ms": 0.7193750000005821,
+            "p99Ms": 1.649249999998574
+          },
+          "settle": {
+            "attempts": 1159,
+            "successes": 1159,
+            "errors": {},
+            "maxMs": 184.75079100000585,
+            "p50Ms": 0.7046249999984866,
+            "p99Ms": 1.6303750000006403
+          }
+        },
+        "locks": {
+          "event_outbox": {
+            "mode": "AccessExclusiveLock",
+            "maxWaitMs": 181.306
+          }
+        },
+        "rewrittenTables": [],
+        "writerErrors": {},
+        "overlap": {
+          "old:insert": {
+            "attempts": 472,
+            "successes": 472,
+            "errors": {},
+            "maxMs": 1.2015420000025188,
+            "p50Ms": 0.5060410000005504,
+            "p99Ms": 1.0348339999982272
+          },
+          "old:claim": {
+            "attempts": 471,
+            "successes": 471,
+            "errors": {},
+            "maxMs": 3.54954199999338,
+            "p50Ms": 0.810457999999926,
+            "p99Ms": 1.44179200000508
+          },
+          "old:settle": {
+            "attempts": 471,
+            "successes": 471,
+            "errors": {},
+            "maxMs": 2.554582999997365,
+            "p50Ms": 0.7314580000020214,
+            "p99Ms": 1.2076670000024023
+          },
+          "new:insert": {
+            "attempts": 472,
+            "successes": 472,
+            "errors": {},
+            "maxMs": 1.166333000001032,
+            "p50Ms": 0.5054170000003069,
+            "p99Ms": 1.0229590000017197
+          },
+          "new:claim": {
+            "attempts": 471,
+            "successes": 471,
+            "errors": {},
+            "maxMs": 2.719666999997571,
+            "p50Ms": 0.793375000001106,
+            "p99Ms": 1.3054590000028838
+          },
+          "new:settle": {
+            "attempts": 471,
+            "successes": 471,
+            "errors": {},
+            "maxMs": 2.8774169999960577,
+            "p50Ms": 0.7224160000041593,
+            "p99Ms": 1.096624999998312
+          }
+        },
+        "agree": [
+          {
+            "name": "every outbox row has an eventId",
+            "count": 0
+          }
+        ],
+        "lostWrites": [],
+        "rows": {
+          "event_outbox": 1002431
+        },
+        "schema": {
+          "event_outbox": {
+            "oid": 55493,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "bigint",
+                "nullable": false,
+                "default": "nextval('event_outbox_id_seq'::regclass)"
+              },
+              "consumer": {
+                "number": 2,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "eventType": {
+                "number": 3,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "payload": {
+                "number": 4,
+                "type": "jsonb",
+                "nullable": false,
+                "default": null
+              },
+              "occurredAt": {
+                "number": 6,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "status": {
+                "number": 7,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": "'pending'::character varying"
+              },
+              "attempts": {
+                "number": 8,
+                "type": "integer",
+                "nullable": false,
+                "default": "0"
+              },
+              "nextRetryAt": {
+                "number": 9,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "lockedAt": {
+                "number": 10,
+                "type": "timestamp with time zone",
+                "nullable": true,
+                "default": null
+              },
+              "lockToken": {
+                "number": 11,
+                "type": "uuid",
+                "nullable": true,
+                "default": null
+              },
+              "lastError": {
+                "number": 12,
+                "type": "text",
+                "nullable": true,
+                "default": null
+              },
+              "createdAt": {
+                "number": 13,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "updatedAt": {
+                "number": 14,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "eventId": {
+                "number": 15,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              },
+              {
+                "definition": "btree (consumer, id, \"nextRetryAt\") WHERE ((status)::text = ANY ((ARRAY['pending'::character varying, 'retry'::character varying])::text[]))",
+                "unique": false,
+                "valid": true
+              },
+              {
+                "definition": "btree (\"lockedAt\") WHERE ((status)::text = 'processing'::text)",
+                "unique": false,
+                "valid": true
+              },
+              {
+                "definition": "btree (consumer, \"occurredAt\") WHERE ((status)::text = ANY ((ARRAY['pending'::character varying, 'retry'::character varying, 'processing'::character varying])::text[]))",
+                "unique": false,
+                "valid": true
+              },
+              {
+                "definition": "btree (\"updatedAt\") WHERE ((status)::text = ANY ((ARRAY['delivered'::character varying, 'failed'::character varying])::text[]))",
+                "unique": false,
+                "valid": true
+              },
+              {
+                "definition": "btree (consumer, \"eventId\")",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "check",
+                "definition": "CHECK (((status)::text = ANY ((ARRAY['pending'::character varying, 'processing'::character varying, 'retry'::character varying, 'delivered'::character varying, 'failed'::character varying])::text[])))",
+                "validated": true
+              },
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": [
+              {
+                "definition": "BEFORE UPDATE ON public.event_outbox FOR EACH ROW EXECUTE FUNCTION on_update_timestamp()",
+                "enabled": true
+              }
+            ]
+          }
+        },
+        "outcome": {
+          "status": "completed"
+        },
+        "inserted": {
+          "event_outbox": 2107
+        }
+      }
+    ],
+    "startedAt": "2026-12-19T21:13:07.626Z",
+    "finishedAt": "2026-12-19T21:13:51.759Z",
+    "missing": [],
+    "loosened": [],
+    "destroyed": [
+      "column event_outbox.idempotencyKey is gone"
+    ]
+  }
+}

@@ -1,0 +1,42 @@
+{
+  "unit": "n1-secret-indexes",
+  "round": 2,
+  "sha": "58620b64ccd840dd5accf9d5ae6447799d32e9f4",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "verdict": "send_back",
+  "sentBack": false,
+  "findings": [
+    {
+      "file": "target/secret-indexes/migrations/20240522225402_secrets-index-on-folder-id-user-id.ts",
+      "quote": "export const config = { transaction: false };",
+      "problem": "Knex reads `config` as a per-migration property only when it is exported exactly as `config` on the migration module; here it is exported, but nothing in the visible migration or test asserts the runner honors it, and the migration itself still throws on `knex.isTransaction`, so a runner that ignores `config` and wraps the migration in a transaction would surface the guard error rather than run concurrently.",
+      "change": "Add a test (or runner assertion) verifying the migration is applied with `transaction: false` and that `knex.isTransaction` is false when `up`/`down` begin, so the config contract is exercised rather than assumed."
+    }
+  ],
+  "dropped": [
+    {
+      "file": "target/secret-indexes/migrations/20240522225402_secrets-index-on-folder-id-user-id.ts",
+      "quote": "export const IN_TRANSACTION_SQL =\n  \"SELECT txid_current_if_assigned() IS NOT NULL OR now() <> statement_timestamp() AS in_txn\";",
+      "problem": "The migration's own work runs `client.query(CREATE INDEX ...)` on the same connection before any validity check can observe the resulting transaction state, and any open app transaction the build is waiting for will already make now() <> statement_timestamp(); there is no visible code that distinguishes \"a transaction we are waiting on\" from \"a transaction the caller opened,\" so a caller holding an open transaction (the exact running-release scenario) is rejected instead of being allowed to proceed once the build waits for it.",
+      "change": "Document in the migration that the transaction guard is a caller-side precondition and that callers must not hold an open transaction on the connection they pass in, rather than implying the guard detects and safely waits for one."
+    },
+    {
+      "file": "target/secret-indexes/migrations/20240522225402_secrets-index-on-folder-id-user-id.ts",
+      "quote": "// A build whose migration was killed can still be running in the database.\nconst WAIT_FOR_BUILD_MS = 10 * 60_000;",
+      "problem": "The comment states the build may still be running after the migration is killed, but a killed migration run releases its connection and the database session ends, so no server-side build continues; only an invalid index definition can remain, and what rebuilds it is ensureIndex, not this wait.",
+      "change": "Rewrite the comment to say an interrupted run can leave an invalid index behind, which the next run rebuilds, instead of implying a build keeps running in the database after the migration is killed."
+    },
+    {
+      "file": "test/target/secret-indexes-online.test.ts",
+      "quote": "const settle = Promise.allSettled([migration.up(db)]);",
+      "problem": "The test declares `const settled = ...` but the running app transaction never commits before awaiting the migration, so `migration.up(db)` can hang for the full WAIT_FOR_BUILD_MS and there is no assertion that the build actually completed after the transaction commits; the test measures blocking but does not prove the build finishes once the app releases the lock.",
+      "change": "Await the migration outcome only after the holder issues COMMIT, and assert the promise fulfills and the index is valid afterward."
+    },
+    {
+      "file": "target/secret-indexes/migrations/20240522225402_secrets-index-on-folder-id-user-id.ts",
+      "quote": "export const IN_TRANSACTION_MESSAGE =\n  \"Migration 20240522225402 builds and drops its index CONCURRENTLY, which PostgreSQL forbids inside a transaction \" +\n  \"block. Apply it with transaction: false (autocommit) and run it again.\";",
+      "problem": "The message says PostgreSQL forbids CREATE/DROP INDEX CONCURRENTLY inside a transaction block, which is true, but the migration's own guard rejects any caller that already has an open transaction even though CONCURRENTLY builds are designed to wait for such transactions rather than fail them; the message misrepresents the guard as a PostgreSQL limitation when it is a stricter, self-imposed caller precondition.",
+      "change": "Change the message to state the migration requires the caller's connection to be in autocommit with no open transaction, and that callers must commit or roll back before running it."
+    }
+  ]
+}

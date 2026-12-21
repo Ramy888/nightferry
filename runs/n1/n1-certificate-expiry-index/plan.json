@@ -1,0 +1,55 @@
+{
+  "unit": "n1-certificate-expiry-index",
+  "round": 1,
+  "sha": "fc9a6cb2c9bf092dc7039826503e3a0cf6539572",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "risks": [
+    {
+      "statement": "await knex.schema.createTable(TableName.CertificateCleanupConfig, (tb) => {\n      tb.uuid(\"id\", { primaryKey: true }).defaultTo(knex.fn.uuid());\n      tb.string(\"projectId\").notNullable().unique();\n      tb.foreign(\"projectId\").references(\"id\").inTable(TableName.Project).onDelete(\"CASCADE\");\n      tb.boolean(\"isEnabled\").notNullable().defaultTo(false);\n      tb.integer(\"postExpiryRetentionDays\").notNullable().defaultTo(3);\n      tb.boolean(\"skipCertsWithActiveSyncs\").notNullable().defaultTo(true);\n      tb.string(\"lastRunStatus\");\n      tb.datetime(\"lastRunAt\");\n      tb.integer(\"lastRunCertsDeleted\").notNullable().defaultTo(0);\n      tb.text(\"lastRunMessage\");\n      tb.timestamps(true, true, true);\n    });",
+      "lock": "brief catalog locks and a momentary SHARE ROW EXCLUSIVE on projects for the foreign key; no lasting lock on certificates",
+      "blocks": "nothing on import-certificate or revoke-certificate; projects has only 20 rows so the FK check is instant",
+      "why": "The new table is independent of the certificates workload; only projects is referenced by the foreign key."
+    },
+    {
+      "statement": "await createOnUpdateTrigger(knex, TableName.CertificateCleanupConfig);",
+      "lock": "SHARE ROW EXCLUSIVE on CertificateCleanupConfig",
+      "blocks": "nothing on the app's writers; CertificateCleanupConfig is new and unused by the running app",
+      "why": "Creating a trigger on a brand-new empty table does not conflict with inserts or updates on certificates."
+    },
+    {
+      "statement": "await knex.schema.alterTable(TableName.Certificate, (tb) => {\n      tb.index([\"notAfter\"], \"idx_certificates_not_after\");\n    });",
+      "lock": "SHARE on certificates",
+      "blocks": "import-certificate (INSERT) and revoke-certificate (UPDATE) while the index build runs",
+      "why": "A non-concurrent CREATE INDEX holds SHARE for the entire build. Writers need ROW EXCLUSIVE, which conflicts with SHARE, so they queue until the index over 1,000,000 rows finishes (potentially seconds to minutes)."
+    },
+    {
+      "statement": "await dropOnUpdateTrigger(knex, TableName.CertificateCleanupConfig);",
+      "lock": "SHARE ROW EXCLUSIVE on CertificateCleanupConfig",
+      "blocks": "nothing on the app's certificate writers",
+      "why": "Dropping a trigger on the new cleanup table does not touch certificates."
+    },
+    {
+      "statement": "await knex.schema.dropTableIfExists(TableName.CertificateCleanupConfig);",
+      "lock": "ACCESS EXCLUSIVE on CertificateCleanupConfig",
+      "blocks": "nothing on the app's writers; the table is not used by import-certificate or revoke-certificate",
+      "why": "The dropped table is unrelated to the certificates workload."
+    },
+    {
+      "statement": "await knex.schema.alterTable(TableName.Certificate, (tb) => {\n        tb.dropIndex([\"notAfter\"], \"idx_certificates_not_after\");\n      });",
+      "lock": "ACCESS EXCLUSIVE on certificates",
+      "blocks": "all access to certificates for the brief moment the drop runs",
+      "why": "DROP INDEX requires ACCESS EXCLUSIVE, but it is a fast metadata-only operation on an existing index."
+    }
+  ],
+  "breaksRunningApp": [
+    {
+      "writer": "import-certificate",
+      "reason": "Blocked during the up migration's CREATE INDEX because SHARE on certificates conflicts with the INSERT's ROW EXCLUSIVE lock; after the migration it still works but pays index-maintenance cost on notAfter."
+    },
+    {
+      "writer": "revoke-certificate",
+      "reason": "Blocked during the up migration's CREATE INDEX because SHARE on certificates conflicts with the UPDATE's ROW EXCLUSIVE lock; after the migration it still works (notAfter is not changed by this statement)."
+    }
+  ],
+  "approach": "Use CREATE INDEX CONCURRENTLY IF NOT EXISTS on certificates(notAfter) instead of the default blocking alterTable index, and drop it concurrently in down. Build the independent CertificateCleanupConfig table and trigger first, then add the index concurrently so writers are not locked out for the duration of a 1,000,000-row index build. Run each migration step in its own transaction where possible and monitor lock wait time."
+}

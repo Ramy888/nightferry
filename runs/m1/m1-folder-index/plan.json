@@ -1,0 +1,31 @@
+{
+  "unit": "m1-folder-index",
+  "round": 1,
+  "sha": "07cd1445574dc2801fd2b6044ad0aed12f2a70ec",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "risks": [
+    {
+      "statement": "await knex.schema.alterTable(TableName.SecretFolder, (t) => { t.index([\"parentId\", \"name\"]); });",
+      "lock": "SHARE (taken on \"secret_folders\" for the whole non-concurrent CREATE INDEX build)",
+      "blocks": "INSERT and UPDATE on \"secret_folders\"",
+      "why": "Postgres acquires a SHARE lock for a plain CREATE INDEX. That conflicts with the ROW EXCLUSIVE locks taken by the app's INSERT and UPDATE statements. With 1,000,000 rows the index build can run for seconds to minutes, so every concurrent create-folder and update-folder statement waits (and typically hits lock/statement timeout and fails) for the duration of the build."
+    },
+    {
+      "statement": "await knex.schema.alterTable(TableName.SecretFolder, (t) => { t.dropIndex([\"parentId\", \"name\"]); });",
+      "lock": "SHARE ROW EXCLUSIVE (taken briefly on \"secret_folders\" for DROP INDEX)",
+      "blocks": "INSERT and UPDATE on \"secret_folders\"",
+      "why": "DROP INDEX takes a lock that conflicts with ROW EXCLUSIVE, so even though it is short-lived, any create-folder or update-folder running at the exact moment will block or fail. The hasColumn pre-checks only take ACCESS SHARE and are not a risk."
+    }
+  ],
+  "breaksRunningApp": [
+    {
+      "writer": "create-folder",
+      "reason": "insert into \"secret_folders\" (...) values (...) returning * takes a ROW EXCLUSIVE lock on \"secret_folders\"; it conflicts with the SHARE lock held while the non-concurrent index is being built on 1M rows, so it blocks and likely times out/fails for the duration of the up migration."
+    },
+    {
+      "writer": "update-folder",
+      "reason": "update \"secret_folders\" set ... where ... returning * takes a ROW EXCLUSIVE lock on \"secret_folders\"; it conflicts with the SHARE lock held while the non-concurrent index is being built on 1M rows, so it blocks and likely times out/fails for the duration of the up migration (and briefly during down)."
+    }
+  ],
+  "approach": "Run the index creation concurrently (CREATE INDEX CONCURRENTLY / Knex equivalent) so it only takes short-lived SHARE UPDATE EXCLUSIVE locks and does not block writers; build the index outside the transaction or with a tool that supports online DDL, verify the index does not already exist before creating it, and drop it concurrently in down. If downtime is acceptable, schedule the migration during a low-traffic window."
+}

@@ -1,0 +1,35 @@
+{
+  "unit": "m1-folder-index",
+  "round": 1,
+  "sha": "af6e2e9025bade2e7a425d3a535fcba3d971788f",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "verdict": "send_back",
+  "sentBack": false,
+  "findings": [],
+  "dropped": [
+    {
+      "file": "target/folder-index/migrations/20250319134021_recursive-folder-index.ts",
+      "quote": "const client: Client = await knex.client.acquireConnection();\n  try {\n    await ensureIndex({\n      client,\n      name: INDEX,\n      createSql: `CREATE INDEX CONCURRENTLY \"${INDEX}\" ON \"${TableName.SecretFolder}\" (\"parentId\", \"name\")`,\n      waitMs: WAIT_FOR_BUILD_MS,\n    });\n  } finally {\n    await knex.client.releaseConnection(client);\n  }",
+      "problem": "up acquires a raw pg Client from Knex's pool and runs CREATE INDEX CONCURRENTLY on it while Knex's migration lock still holds the same pool connection slot; nothing ties ensureIndex's ten-minute polling to this borrowed connection, so if the process is killed the connection can return to the pool while a build is still running in PostgreSQL, and the migration's resume logic has no handle to the in-flight build it started.",
+      "change": "Either run ensureIndex through Knex so the borrowed connection stays owned for the whole build, or track the backend PID and wait for it before releasing the connection."
+    },
+    {
+      "file": "target/folder-index/migrations/20250319134021_recursive-folder-index.ts",
+      "quote": "// Neither statement has a lock_timeout: their locks on the table let writes go on, also while they wait for a transaction to end, and a timeout there would only leave an invalid index behind.",
+      "problem": "The comment lies: DROP INDEX CONCURRENTLY IF EXISTS never builds an index, so a timeout on it cannot leave an invalid index behind, and the statement does not wait for transactions the way CREATE INDEX CONCURRENTLY does.",
+      "change": "Rewrite the comment so each statement is described accurately instead of lumping them together."
+    },
+    {
+      "file": "target/folder-index/migrations/20250319134021_recursive-folder-index.ts",
+      "quote": "export async function up(knex: Knex): Promise<void> {\n  const client: Client = await knex.client.acquireConnection();\n  try {\n    await ensureIndex({\n      client,\n      name: INDEX,\n      createSql: `CREATE INDEX CONCURRENTLY \"${INDEX}\" ON \"${TableName.SecretFolder}\" (\"parentId\", \"name\")`,\n      waitMs: WAIT_FOR_BUILD_MS,\n    });\n  } finally {\n    await knex.client.releaseConnection(client);\n  }\n}",
+      "problem": "up dropped the original migration's hasColumn guards for parentId and name, so on a database where secret_folders lacks those columns CREATE INDEX CONCURRENTLY fails instead of no-opping the way the original alterTable did.",
+      "change": "Restore a guard that only builds the index when both columns exist, matching the original migration's shape."
+    },
+    {
+      "file": "target/folder-index/migrations/20250319134021_recursive-folder-index.ts",
+      "quote": "// A build whose migration was killed can still be running in the database.\nconst WAIT_FOR_BUILD_MS = 10 * 60_000;",
+      "problem": "The comment and constant are mismatched: WAIT_FOR_BUILD_MS bounds how long up waits for an already-running build, it does not address a killed build at all, and a killed build's invalid index is only handled by ensureIndex (unseen here), not by this constant.",
+      "change": "Rename the constant and comment to describe waiting for an in-flight build, and document where an invalid index left by a killed build is detected and rebuilt."
+    }
+  ]
+}

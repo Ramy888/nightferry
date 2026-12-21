@@ -1,0 +1,30 @@
+{
+  "unit": "n1-secret-indexes",
+  "round": 1,
+  "sha": "9e064ddbe07c6b4dbf4abb408d875b2d7804cccf",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "verdict": "send_back",
+  "sentBack": true,
+  "findings": [
+    {
+      "file": "target/secret-indexes/migrations/20240522225402_secrets-index-on-folder-id-user-id.ts",
+      "quote": "// Knex marks a transaction it opened itself; one opened some other way shows in the database once it has written.",
+      "problem": "The comment misdescribes the guard: txid_current_if_assigned() becomes non-null as soon as a transaction is assigned to the connection, before any write, so the 'once it has written' qualification is wrong (and the check runs on one pooled connection while the build later acquires a different connection).",
+      "change": "Fix the comment to say the database query detects any transaction already assigned to the connection, and run the check on the same connection the build will use."
+    }
+  ],
+  "dropped": [
+    {
+      "file": "target/secret-indexes/migrations/20240522225402_secrets-index-on-folder-id-user-id.ts",
+      "quote": "// A build whose migration was killed can still be running in the database.\nconst WAIT_FOR_BUILD_MS = 10 * 60_000;",
+      "problem": "WAIT_FOR_BUILD_MS is dead code: nothing passes it to ensureIndex or uses it anywhere, so the comment's described timeout behavior does not exist and a hung concurrent build is never bounded.",
+      "change": "Either wire WAIT_FOR_BUILD_MS into the build (e.g. pass it to ensureIndex or apply a statement timeout on the connection) or remove the constant and its comment."
+    },
+    {
+      "file": "target/secret-indexes/migrations/20240522225402_secrets-index-on-folder-id-user-id.ts",
+      "quote": "// The build holds SHARE UPDATE EXCLUSIVE, which lets writes go on, also while it waits for it, so it needs no\n// lock_timeout: one would only leave an invalid index behind, which ensureIndex rebuilds on the next run.",
+      "problem": "The comment lies: CREATE INDEX CONCURRENTLY waits for a SHARE lock on `secrets`, which an idle-in-transaction app session can block indefinitely, so app writes can wait for the build just as with upstream's plain CREATE INDEX; skipping lock_timeout does not make the build safe, it only risks leaving an invalid index that the comment assumes ensureIndex rebuilds.",
+      "change": "Remove or correct the claim that writes cannot be blocked and that lock_timeout is unnecessary; document the real residual wait risk or add a bounded wait with invalid-index handling."
+    }
+  ]
+}

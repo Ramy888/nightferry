@@ -1,0 +1,49 @@
+{
+  "unit": "d19-certificate-project",
+  "round": 1,
+  "sha": "ddba7816befd20fa20dbb7e48547037112b10efd",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "risks": [
+    {
+      "statement": "await knex.schema.alterTable(TableName.Certificate, (t) => {\n        t.string(\"projectId\", 36).nullable();\n        t.foreign(\"projectId\").references(\"id\").inTable(TableName.Project).onDelete(\"CASCADE\");\n      });",
+      "lock": "ACCESS EXCLUSIVE on \"certificates\" (and a SHARE-level lock on \"projects\" to validate the new foreign key)",
+      "blocks": "All access to \"certificates\", including the app's INSERT and UPDATE, because ALTER TABLE holds an exclusive lock until the statement completes.",
+      "why": "Adding a column and a foreign-key constraint to \"certificates\" requires an exclusive table lock. On a 1,000,000-row table this is a fast metadata change, but the lock still serializes against any ROW EXCLUSIVE lock taken by INSERT/UPDATE."
+    },
+    {
+      "statement": "await knex.raw(`\n          UPDATE \"${TableName.Certificate}\" cert\n          SET \"projectId\" = ca.\"projectId\"\n          FROM \"${TableName.CertificateAuthority}\" ca\n          WHERE cert.\"caId\" = ca.id\n        `);",
+      "lock": "ROW EXCLUSIVE on \"certificates\" (rows being updated) and ACCESS SHARE on \"certificate_authorities\"",
+      "blocks": "Concurrent writers to the same certificate rows, and any statement needing a conflicting lock on those rows; readers are not blocked.",
+      "why": "The UPDATE scans \"certificates\" joined to the 40-row \"certificate_authorities\" table and sets \"projectId\". It takes row-level write locks on matched certificates and a table-level ACCESS SHARE on the small certificate_authorities table, so it does not block the app globally but can block conflicting row-level updates."
+    },
+    {
+      "statement": "await knex.schema.alterTable(TableName.Certificate, (t) => {\n        t.string(\"projectId\").notNullable().alter();\n      });",
+      "lock": "ACCESS EXCLUSIVE on \"certificates\"",
+      "blocks": "All access to \"certificates\", including both app writers, for the entire duration of the NOT NULL validation scan.",
+      "why": "SET NOT NULL requires a full table scan to verify every existing row has a non-null \"projectId\". On 1,000,000 rows this holds the exclusive lock for seconds or longer, blocking inserts and updates the whole time."
+    },
+    {
+      "statement": "await knex.schema.alterTable(TableName.Certificate, (t) => {\n        t.uuid(\"caId\").nullable().alter();\n        t.uuid(\"caCertId\").nullable().alter();\n      });",
+      "lock": "ACCESS EXCLUSIVE on \"certificates\"",
+      "blocks": "All access to \"certificates\", including both app writers, for the duration of the metadata change.",
+      "why": "Dropping NOT NULL is metadata-only and fast, but ALTER TABLE still takes an exclusive table lock, which conflicts with the ROW EXCLUSIVE locks taken by INSERT and UPDATE."
+    },
+    {
+      "statement": "await knex.schema.alterTable(TableName.Certificate, (t) => {\n        t.dropForeign(\"projectId\");\n        t.dropColumn(\"projectId\");\n      });",
+      "lock": "ACCESS EXCLUSIVE on \"certificates\"",
+      "blocks": "All access to \"certificates\", including both app writers, for the duration of the drop.",
+      "why": "Dropping a column and its foreign key requires an exclusive table lock, conflicting with any concurrent INSERT or UPDATE on \"certificates\"."
+    }
+  ],
+  "breaksRunningApp": [
+    {
+      "writer": "issue-certificate",
+      "reason": "After the up migration \"projectId\" is NOT NULL on \"certificates\", but this INSERT never supplies \"projectId\", so it fails with a NOT NULL constraint violation."
+    },
+    {
+      "writer": "revoke-certificate",
+      "reason": "This UPDATE only touches status/revocation columns and does not reference \"projectId\", so it continues to work after the migration (apart from being briefly blocked while ALTER TABLE locks are held)."
+    }
+  ],
+  "approach": "Run the migration outside peak traffic or use a zero-downtime sequence: add \\\"projectId\\\" as nullable first and backfill it in small batches (so each UPDATE holds only row locks briefly), then issue a separate ALTER TABLE to set NOT NULL during a maintenance window, and finally update the app's INSERT statement to include \\\"projectId\\\" before enforcing the NOT NULL constraint. Keep caId/caCertId nullable changes in their own quick metadata step, and avoid combining the NOT NULL enforcement with the column add so exclusive locks on the 1,000,000-row table are held for the shortest possible time."
+}

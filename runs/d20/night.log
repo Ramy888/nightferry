@@ -1,0 +1,456 @@
+2026-12-20T00:55:33Z  Supervisor  night begins: 12 on the list, merging is off
+2026-12-20T00:55:33Z  Supervisor  d20-certificate-order-id: on tonight's list: migration 20260824173418_add-certificate-order-id of target certificate-order-id
+2026-12-20T00:55:33Z  Supervisor  d20-token-auth-method: on tonight's list: migration 20241014084900_identity-multiple-auth-methods of target token-auth-method
+2026-12-20T00:55:33Z  Supervisor  d20-certificate-ca-version: on tonight's list: migration 20240802181855_ca-cert-version of target certificate-ca-version
+2026-12-20T00:55:33Z  Supervisor  d20-certificate-expiry-index: on tonight's list: migration 20260316124623_certificate-cleanup of target certificate-expiry-index
+2026-12-20T00:55:33Z  Supervisor  d20-certificate-key-usages: on tonight's list: migration 20240910070128_add-pki-key-usages of target certificate-key-usages
+2026-12-20T00:55:33Z  Supervisor  d20-certificate-null-usages: on tonight's list: migration 20260831165247_certificates-remove-null-extended-key-usages of target certificate-null-usages
+2026-12-20T00:55:33Z  Supervisor  d20-certificate-policy-rename: on tonight's list: migration 20260112182952_rename-certificate-template-to-certificate-policy of target certificate-policy-rename
+2026-12-20T00:55:33Z  Supervisor  d20-folder-index: on tonight's list: migration 20250319134021_recursive-folder-index of target folder-index
+2026-12-20T00:55:33Z  Supervisor  d20-metadata-certificate: on tonight's list: migration 20260227211617_add-certificate-to-resource-metadata of target metadata-certificate
+2026-12-20T00:55:33Z  Supervisor  d20-secret-indexes: on tonight's list: migration 20240522225402_secrets-index-on-folder-id-user-id of target secret-indexes
+2026-12-20T00:55:33Z  Supervisor  d20-token-indexes: on tonight's list: migration 20250710022434_add-index-for-access-token of target token-indexes
+2026-12-20T00:55:33Z  Supervisor  d20-user-email-case: on tonight's list: migration 20250430174352_email-case-change of target user-email-case
+2026-12-20T00:55:33Z  Supervisor  check Node: 26.9.0
+2026-12-20T00:55:33Z  Supervisor  check Postgres: version 15.18 (Homebrew)
+2026-12-20T00:55:33Z  Supervisor  check tirion: tirion 0.5.0.983+a793bae22837
+2026-12-20T00:55:33Z  Supervisor  check gh: gh version 2.90.0 (2026-04-16)
+2026-12-20T00:55:34Z  Supervisor  check gh login: accepted by GitHub
+2026-12-20T00:55:34Z  Supervisor  check model key: set
+2026-12-20T00:55:34Z  Supervisor  check quality gate: Ramy888_nightferry is readable
+2026-12-20T00:55:37Z  Supervisor  check Tirion's provider: answered in 3 s
+2026-12-20T00:55:37Z  Supervisor  Scout, Rewriter, Skeptic, Reporter think with a language model: nvidia/nemotron-3-ultra-550b-a55b, then nvidia/nemotron-3.5-super-vl-120b-a12b, then nvidia/nemotron-3.5-lightning-30b-a3b
+2026-12-20T00:55:37Z  Supervisor  Rehearser, Gatekeeper run code only; no model has a say in what they measure or decide
+2026-12-20T00:55:38Z  Scout       d20-certificate-order-id: attempt 1 handed to the agent (run durable_run_dfe66619-42d2-4f4c-bd65-bdc85d8c8a2e)
+2026-12-20T00:55:38Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T00:56:43Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T00:57:32Z  Scout       d20-certificate-order-id: done: plan by nvidia/nemotron-3.5-super-vl-120b-a12b: 5 risks, 2 writers it breaks; Do not run the full backfill and SET NOT NULL in one online migration on a 1M-row table while the app writes. Add the nullable column with its default in one short exclusive step, then backfill orderId in small batched chunks (bounded id ranges with LIMIT) so row locks are held briefly and revokes/i…
+2026-12-20T00:57:32Z  Scout       d20-certificate-order-id: handed to Rehearser
+2026-12-20T00:57:32Z  Rehearser   d20-certificate-order-id: attempt 1 handed to the agent (run durable_run_516a3dc0-19a3-45d0-afde-8ce6205513e7)
+2026-12-20T01:02:32Z  Rehearser   d20-certificate-order-id: done: original hurts, median longest blocked write 82689 ms, bound 250 ms: issue-certificate was blocked for 82689 ms (median of 3 runs), over the bound of 250 ms; writes waited on certificates (AccessExclusiveLock)
+2026-12-20T01:02:32Z  Rehearser   d20-certificate-order-id: handed to Rewriter
+2026-12-20T01:02:32Z  Rewriter    d20-certificate-order-id: attempt 1 handed to the agent (run durable_run_5b6afd82-a915-4573-b789-0ec73132e6b4)
+2026-12-20T01:02:32Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T01:03:20Z  Rewriter    d20-certificate-order-id: round 1, handed to Tirion: Rewrite the certificate orderId migration as an online, lock-safe migration split across multiple Knex migration files under target/certificate-order-id/migrations/. Nothing may be renamed or dropped; the old column set and the new orderId column coexist for the whole migration, and a row-level trig…
+2026-12-20T01:34:56Z  Rewriter    d20-certificate-order-id: done: round 1 is commit f397559b
+2026-12-20T01:34:56Z  Rewriter    d20-certificate-order-id: handed to Rehearser
+2026-12-20T01:34:56Z  Rehearser   d20-certificate-order-id: attempt 1 handed to the agent (run durable_run_79615429-7b65-43fb-936b-b23d6a8025d0)
+2026-12-20T01:40:19Z  Rehearser   d20-certificate-order-id: done: round 1 is safe, median longest blocked write 115 ms, bound 250 ms
+2026-12-20T01:40:19Z  Rehearser   d20-certificate-order-id: handed to Skeptic
+2026-12-20T01:40:19Z  Skeptic     d20-certificate-order-id: attempt 1 handed to the agent (run durable_run_9be32a29-9927-47e7-b528-7fea194b3f12)
+2026-12-20T01:40:20Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T01:41:12Z  Skeptic     d20-certificate-order-id: done: reviewed by nvidia/nemotron-3.5-super-vl-120b-a12b: 0 findings kept for the report, 5 dropped because the quote is not in the file
+2026-12-20T01:41:12Z  Skeptic     d20-certificate-order-id: handed to Gatekeeper
+2026-12-20T01:41:12Z  Gatekeeper  d20-certificate-order-id: attempt 1 handed to the agent (run durable_run_1bbaf9ef-b8ff-465a-9f1b-a5bb50fab826)
+2026-12-20T01:41:19Z  Gatekeeper  d20-certificate-order-id: pull request #27 is at f397559b, waiting for the quality gate
+2026-12-20T01:45:05Z  Gatekeeper  d20-certificate-order-id: done: pull request #27 passed the quality gate at f397559b
+2026-12-20T01:45:05Z  Gatekeeper  d20-certificate-order-id: handed to Gatekeeper
+2026-12-20T01:45:06Z  Gatekeeper  d20-certificate-order-id: waiting at merge: merging is off tonight; pull request #27 passed
+2026-12-20T01:45:07Z  Scout       d20-token-auth-method: attempt 1 handed to the agent (run durable_run_59b7cd59-d12a-4559-bdf5-3de5c84a8490)
+2026-12-20T01:45:08Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T01:45:57Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T01:46:34Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T01:47:17Z  Scout       d20-token-auth-method: done: plan by nvidia/nemotron-3.5-super-vl-120b-a12b: 4 risks, 1 writers it breaks; Run the migration in stages: add the nullable column first (brief ACCESS EXCLUSIVE), backfill authMethod in small batches using row-level locks only, and before enforcing NOT NULL either deploy the app change so login supplies authMethod or add a temporary default. Then run the SET NOT NULL during l…
+2026-12-20T01:47:17Z  Scout       d20-token-auth-method: handed to Rehearser
+2026-12-20T01:47:17Z  Rehearser   d20-token-auth-method: attempt 1 handed to the agent (run durable_run_ffe8e8e9-6fa9-4f87-9f27-c59478a2cd5c)
+2026-12-20T01:52:39Z  Rehearser   d20-token-auth-method: done: original hurts, median longest blocked write 193 ms, bound 250 ms: the migration failed: it was still running after 300 s while the app kept writing, and was stopped; "every access token has the auth method of its identity" does not hold for 504 rows
+2026-12-20T01:52:39Z  Rehearser   d20-token-auth-method: handed to Rewriter
+2026-12-20T01:52:39Z  Rewriter    d20-token-auth-method: attempt 1 handed to the agent (run durable_run_edcf3a74-9b51-45f1-820f-ea7b1f9adafc)
+2026-12-20T01:52:39Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T01:53:23Z  Rewriter    d20-token-auth-method: round 1, handed to Tirion: Rewrite target/token-auth-method/migrations/20241014084900_identity-multiple-auth-methods.ts into a staged, online-safe migration. Do not add app code; only database statements (schema changes, triggers, backfill loops). Keep the file’s existing shape: exports up, down, and config = { transaction: f…
+2026-12-20T01:59:16Z  Rewriter    d20-token-auth-method: done: round 1 is commit df28ba9a
+2026-12-20T01:59:16Z  Rewriter    d20-token-auth-method: handed to Rehearser
+2026-12-20T01:59:16Z  Rehearser   d20-token-auth-method: attempt 1 handed to the agent (run durable_run_a243700f-db16-4677-8874-0447658e38b3)
+2026-12-20T02:01:47Z  Rehearser   d20-token-auth-method: done: round 1 is safe, median longest blocked write 155 ms, bound 250 ms
+2026-12-20T02:01:47Z  Rehearser   d20-token-auth-method: handed to Skeptic
+2026-12-20T02:01:47Z  Skeptic     d20-token-auth-method: attempt 1 handed to the agent (run durable_run_5452b319-db36-4a38-8d8e-b05744b98879)
+2026-12-20T02:01:48Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T02:02:31Z  Supervisor  d20-token-auth-method: sent back from Skeptic to Rewriter, round 2: target/token-auth-method/migrations/20241014084900_identity-multiple-auth-methods.ts, at "// Every step can be repeated, so a run that was interrupted is finished by running it again.": The backfill is not idempotent-safe after an interrupt…; target/token-auth-method/migrations/20241014084900_identity-multiple-auth-methods.ts, at "// In one transaction: a login between the two would find the column required and nothing to fill it.": The comment claims the two changeTable calls a…
+2026-12-20T02:02:31Z  Rewriter    d20-token-auth-method: attempt 1 handed to the agent (run durable_run_25463df9-9169-4c29-b5a6-544fff2ea6d5)
+2026-12-20T02:02:31Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T02:03:47Z  Rewriter    d20-token-auth-method: round 2, handed to Tirion: Rewrite target/token-auth-method/migrations/20241014084900_identity-multiple-auth-methods.ts (the running release and next release SQL live in target/token-auth-method/writers.ts — do not add or imitate app code there or anywhere).  Requirements: - Keep config = { transaction: false }; every schema/…
+2026-12-20T02:08:03Z  Rewriter    d20-token-auth-method: done: round 2 is commit 1785cf5b
+2026-12-20T02:08:03Z  Rewriter    d20-token-auth-method: handed to Rehearser
+2026-12-20T02:08:03Z  Rehearser   d20-token-auth-method: attempt 1 handed to the agent (run durable_run_1d0c4c14-56f6-43b6-82e1-3801c5f85bc5)
+2026-12-20T02:10:01Z  Supervisor  d20-token-auth-method: sent back from Rehearser to Rewriter, round 3: missing: identity_access_tokens.authMethod is not NOT NULL
+2026-12-20T02:10:01Z  Rewriter    d20-token-auth-method: attempt 1 handed to the agent (run durable_run_afe0fbde-4711-463e-a69a-66d4a42f11bc)
+2026-12-20T02:10:01Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T02:10:52Z  Rewriter    d20-token-auth-method: round 3, handed to Tirion: Rewrite target/token-auth-method/migrations/20241014084900_identity-multiple-auth-methods.ts. Do not change writers.ts or add app-imitating code. Nothing renamed or dropped; identity.authMethod stays, identity_access_tokens.authMethod is added and the two shapes are kept in step by a BEFORE trigger.…
+2026-12-20T02:16:22Z  Rewriter    d20-token-auth-method: done: round 3 is commit ce1db09c
+2026-12-20T02:16:22Z  Rewriter    d20-token-auth-method: handed to Rehearser
+2026-12-20T02:16:22Z  Rehearser   d20-token-auth-method: attempt 1 handed to the agent (run durable_run_1b2c86f6-f42b-4ab7-b254-f342a9264bb6)
+2026-12-20T02:18:37Z  Supervisor  d20-token-auth-method: sent back from Rehearser to Rewriter, round 4: login was blocked for 258 ms (median of 3 runs), over the bound of 250 ms
+2026-12-20T02:18:37Z  Rewriter    d20-token-auth-method: attempt 1 handed to the agent (run durable_run_3daefebc-aa31-4ba8-88c7-92081cc1dc7b)
+2026-12-20T02:18:38Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T02:19:15Z  Rewriter    d20-token-auth-method: round 4, handed to Tirion: Rewrite target/token-auth-method/migrations/20241014084900_identity-multiple-auth-methods.ts. The migration must add identity_access_tokens.authMethod, backfill it from identities.authMethod, enforce NOT NULL, and keep login working without app code changes. Use a database trigger to keep the old an…
+2026-12-20T02:32:27Z  Rewriter    d20-token-auth-method: done: round 4 is commit 7b1e1842
+2026-12-20T02:32:27Z  Rewriter    d20-token-auth-method: handed to Rehearser
+2026-12-20T02:32:28Z  Rehearser   d20-token-auth-method: attempt 1 handed to the agent (run durable_run_18d71b62-5255-4b0a-9aa1-44e49ad532b3)
+2026-12-20T02:35:04Z  Rehearser   d20-token-auth-method: done: round 4 is safe, median longest blocked write 56 ms, bound 250 ms
+2026-12-20T02:35:04Z  Rehearser   d20-token-auth-method: handed to Skeptic
+2026-12-20T02:35:04Z  Skeptic     d20-token-auth-method: attempt 1 handed to the agent (run durable_run_8d637637-5eae-4756-bc51-f2854e91ea1b)
+2026-12-20T02:35:04Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T02:35:57Z  Skeptic     d20-token-auth-method: done: reviewed by nvidia/nemotron-3.5-super-vl-120b-a12b: 0 findings kept for the report, 6 dropped because the quote is not in the file
+2026-12-20T02:35:57Z  Skeptic     d20-token-auth-method: handed to Gatekeeper
+2026-12-20T02:35:57Z  Gatekeeper  d20-token-auth-method: attempt 1 handed to the agent (run durable_run_1de9fb96-0082-4829-9344-b2a71f8ffc19)
+2026-12-20T02:36:05Z  Gatekeeper  d20-token-auth-method: pull request #28 is at 7b1e1842, waiting for the quality gate
+2026-12-20T02:40:52Z  Gatekeeper  d20-token-auth-method: done: pull request #28 passed the quality gate at 7b1e1842
+2026-12-20T02:40:52Z  Gatekeeper  d20-token-auth-method: handed to Gatekeeper
+2026-12-20T02:40:53Z  Gatekeeper  d20-token-auth-method: waiting at merge: merging is off tonight; pull request #28 passed
+2026-12-20T02:40:54Z  Scout       d20-certificate-ca-version: attempt 1 handed to the agent (run durable_run_7c419b3f-674e-457e-b438-75422191011c)
+2026-12-20T02:40:54Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T02:41:50Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T02:42:23Z  Scout       d20-certificate-ca-version: done: plan by nvidia/nemotron-3.5-super-vl-120b-a12b: 12 risks, 6 writers it breaks; Split the migration into small, independent steps and run them outside a single long transaction: add nullable columns one at a time (each is metadata-only and brief), backfill data in small batches with WHERE id IN (SELECT id FROM ... LIMIT N) loops so no single UPDATE holds ROW EXCLUSIVE for minut…
+2026-12-20T02:42:23Z  Scout       d20-certificate-ca-version: handed to Rehearser
+2026-12-20T02:42:23Z  Rehearser   d20-certificate-ca-version: attempt 1 handed to the agent (run durable_run_866e5d55-0abb-46e1-8da3-cea8c17be698)
+2026-12-20T02:43:03Z  Rehearser   d20-certificate-ca-version: done: original hurts, median longest blocked write 2021 ms, bound 250 ms: the migration failed with 40P01 (deadlock detected): alter table "certificates" add column "caCertId" uuid null - deadlock detected; the migration failed with 40P01 (deadlock detected): alter table "certificate_authorities" add constraint "certificate_authorities_activecacertid_foreign" foreign key ("activeCaCertId") references "certificate_authority_certs" ("id") - dead…; create-authority-key failed 2 times with 40P01 (deadlock detected) while the migration ran; and 12 more
+2026-12-20T02:43:03Z  Rehearser   d20-certificate-ca-version: handed to Rewriter
+2026-12-20T02:43:03Z  Rewriter    d20-certificate-ca-version: attempt 1 handed to the agent (run durable_run_0dd44c9b-aadd-40d9-b4af-7e7711c37973)
+2026-12-20T02:43:03Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T02:43:49Z  Rewriter    d20-certificate-ca-version: round 1, handed to Tirion: Rewrite target/certificate-ca-version/migrations/20240802181855_ca-cert_version.ts into a sequence of small, independent knex migration steps. The original single-file migration holds ACCESS EXCLUSIVE locks and long ROW EXCLUSIVE backfills (million-row certificates backfill, multi-statement ALTERs i…
+2026-12-20T02:56:53Z  Rewriter    d20-certificate-ca-version: done: round 1 is commit 52f3bfee
+2026-12-20T02:56:53Z  Rewriter    d20-certificate-ca-version: handed to Rehearser
+2026-12-20T02:56:53Z  Rehearser   d20-certificate-ca-version: attempt 1 handed to the agent (run durable_run_8e855a20-f37f-4cfc-a9c4-d4b84f8a53b3)
+2026-12-20T02:59:16Z  Rehearser   d20-certificate-ca-version: done: round 1 is safe, median longest blocked write 34 ms, bound 250 ms
+2026-12-20T02:59:16Z  Rehearser   d20-certificate-ca-version: handed to Skeptic
+2026-12-20T02:59:16Z  Skeptic     d20-certificate-ca-version: attempt 1 handed to the agent (run durable_run_ce628a9d-9f4b-4235-b3f7-8b5dfee7e28c)
+2026-12-20T02:59:16Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T03:00:02Z  Skeptic     d20-certificate-ca-version: done: reviewed by nvidia/nemotron-3.5-super-vl-120b-a12b: 0 findings kept for the report, 7 dropped because the quote is not in the file
+2026-12-20T03:00:02Z  Skeptic     d20-certificate-ca-version: handed to Gatekeeper
+2026-12-20T03:00:02Z  Gatekeeper  d20-certificate-ca-version: attempt 1 handed to the agent (run durable_run_8242c611-a2b7-4242-9426-5e186d0a2d08)
+2026-12-20T03:00:09Z  Gatekeeper  d20-certificate-ca-version: pull request #29 is at 52f3bfee, waiting for the quality gate
+2026-12-20T03:03:55Z  Gatekeeper  d20-certificate-ca-version: done: pull request #29 passed the quality gate at 52f3bfee
+2026-12-20T03:03:55Z  Gatekeeper  d20-certificate-ca-version: handed to Gatekeeper
+2026-12-20T03:03:56Z  Gatekeeper  d20-certificate-ca-version: waiting at merge: merging is off tonight; pull request #29 passed
+2026-12-20T03:05:11Z  GitHub      asking again: git fetch failed (exit 128): fatal: unable to access 'https://github.com/Ramy888/nightferry.git/': Failed to connect to github.com port 443 after 75014 ms: Couldn't connect to server
+2026-12-20T03:05:17Z  Scout       d20-certificate-expiry-index: attempt 1 handed to the agent (run durable_run_f48aa950-e549-4958-ba2d-a81b74f27362)
+2026-12-20T03:05:17Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T03:05:59Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T03:06:39Z  Scout       d20-certificate-expiry-index: done: plan by nvidia/nemotron-3.5-super-vl-120b-a12b: 8 risks, 2 writers it breaks; Replace the blocking knex tb.index() call with CREATE INDEX CONCURRENTLY on certificates so the not_after index is built without taking a SHARE lock that blocks INSERT/UPDATE, run the small certificate_cleanup_config table creation separately, and avoid holding exclusive locks on the hot certificate…
+2026-12-20T03:06:39Z  Scout       d20-certificate-expiry-index: handed to Rehearser
+2026-12-20T03:06:39Z  Rehearser   d20-certificate-expiry-index: attempt 1 handed to the agent (run durable_run_ebb0e737-d5c1-441c-8b3d-1feb0b5a9be2)
+2026-12-20T03:07:04Z  Rehearser   d20-certificate-expiry-index: done: original hurts, median longest blocked write 1085 ms, bound 250 ms: revoke-certificate was blocked for 1085 ms (median of 3 runs), over the bound of 250 ms; writes waited on certificates (ShareLock)
+2026-12-20T03:07:04Z  Rehearser   d20-certificate-expiry-index: handed to Rewriter
+2026-12-20T03:07:04Z  Rewriter    d20-certificate-expiry-index: attempt 1 handed to the agent (run durable_run_b9f703d7-7dcd-45b2-9cec-be95c9a43688)
+2026-12-20T03:07:04Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T03:07:45Z  Rewriter    d20-certificate-expiry-index: round 1, handed to Tirion: Edit target/certificate-expiry-index/migrations/20260316124623_certificate-cleanup.ts. Do not add any app code, do not rename or drop anything, and keep the old and new table shape in step by leaving the existing createOnUpdateTrigger/dropOnUpdateTrigger calls exactly as they are.  Steps in order:  …
+2026-12-20T03:10:38Z  Rewriter    d20-certificate-expiry-index: done: round 1 is commit 6f7b54d3
+2026-12-20T03:10:38Z  Rewriter    d20-certificate-expiry-index: handed to Rehearser
+2026-12-20T03:10:38Z  Rehearser   d20-certificate-expiry-index: attempt 1 handed to the agent (run durable_run_c185ea36-20e5-476f-8693-44bf53f44df0)
+2026-12-20T03:12:16Z  Rehearser   d20-certificate-expiry-index: done: round 1 is safe, median longest blocked write 30 ms, bound 250 ms
+2026-12-20T03:12:16Z  Rehearser   d20-certificate-expiry-index: handed to Skeptic
+2026-12-20T03:12:16Z  Skeptic     d20-certificate-expiry-index: attempt 1 handed to the agent (run durable_run_0d84e2f5-33ea-4a89-ac43-a88f216581a9)
+2026-12-20T03:12:16Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T03:12:50Z  Supervisor  d20-certificate-expiry-index: sent back from Skeptic to Rewriter, round 2: target/certificate-expiry-index/migrations/20260316124623_certificate-cleanup.ts, at "export const config = { transaction: false };": The README states `SET LOCAL lock_timeout` protects the projects lock within `knex.transaction`, but `SET …; target/certificate-expiry-index/migrations/20260316124623_certificate-cleanup.ts, at "await knex.raw(`DROP INDEX CONCURRENTLY IF EXISTS "${INDEX}"`);": The `down` migration drops the index outside any transaction only if the runner honors `…
+2026-12-20T03:12:50Z  Rewriter    d20-certificate-expiry-index: attempt 1 handed to the agent (run durable_run_0e8833f1-04d1-4281-af1a-0f7ba616b289)
+2026-12-20T03:12:50Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T03:13:51Z  Rewriter    d20-certificate-expiry-index: round 2, handed to Tirion: Rewrite target/certificate-expiry-index/migrations/20260316124623_certificate-cleanup.ts so the hot certificates table is never locked for the full 1M-row index scan. Keep nothing renamed or dropped; keep the old and new shape in step via the existing createOnUpdateTrigger/dropOnUpdateTrigger pair o…
+2026-12-20T03:16:58Z  Rewriter    d20-certificate-expiry-index: done: round 2 is commit b17cef06
+2026-12-20T03:16:58Z  Rewriter    d20-certificate-expiry-index: handed to Rehearser
+2026-12-20T03:16:58Z  Rehearser   d20-certificate-expiry-index: attempt 1 handed to the agent (run durable_run_28a82d48-5ebf-427c-9ad9-2680a1e49f26)
+2026-12-20T03:18:38Z  Rehearser   d20-certificate-expiry-index: done: round 2 is safe, median longest blocked write 30 ms, bound 250 ms
+2026-12-20T03:18:38Z  Rehearser   d20-certificate-expiry-index: handed to Skeptic
+2026-12-20T03:18:38Z  Skeptic     d20-certificate-expiry-index: attempt 1 handed to the agent (run durable_run_4528ab0e-d3c7-411e-a97f-f283f562a54d)
+2026-12-20T03:18:38Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T03:19:27Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T03:20:04Z  Skeptic     d20-certificate-expiry-index: done: reviewed by nvidia/nemotron-3.5-super-vl-120b-a12b: 0 findings kept for the report, 2 dropped because the quote is not in the file
+2026-12-20T03:20:04Z  Skeptic     d20-certificate-expiry-index: handed to Gatekeeper
+2026-12-20T03:20:04Z  Gatekeeper  d20-certificate-expiry-index: attempt 1 handed to the agent (run durable_run_15ed4895-ad6b-4bd1-a611-e7d57afd24c0)
+2026-12-20T03:20:12Z  Gatekeeper  d20-certificate-expiry-index: pull request #30 is at b17cef06, waiting for the quality gate
+2026-12-20T03:23:58Z  Gatekeeper  d20-certificate-expiry-index: done: pull request #30 passed the quality gate at b17cef06
+2026-12-20T03:23:58Z  Gatekeeper  d20-certificate-expiry-index: handed to Gatekeeper
+2026-12-20T03:23:59Z  Gatekeeper  d20-certificate-expiry-index: waiting at merge: merging is off tonight; pull request #30 passed
+2026-12-20T03:25:14Z  GitHub      asking again: git fetch failed (exit 128): fatal: unable to access 'https://github.com/Ramy888/nightferry.git/': Failed to connect to github.com port 443 after 75012 ms: Couldn't connect to server
+2026-12-20T03:26:34Z  GitHub      asking again: git fetch failed (exit 128): fatal: unable to access 'https://github.com/Ramy888/nightferry.git/': Failed to connect to github.com port 443 after 75095 ms: Couldn't connect to server
+2026-12-20T03:26:45Z  Scout       d20-certificate-key-usages: attempt 1 handed to the agent (run durable_run_3eb92170-2233-4165-bed5-b2d15ae0eece)
+2026-12-20T03:26:46Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T03:27:26Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T03:27:56Z  Scout       d20-certificate-key-usages: done: plan by nvidia/nemotron-3.5-super-vl-120b-a12b: 6 risks, 4 writers it breaks; Run the migration outside peak traffic or on a follower, and split it into safe steps: add each nullable column without a backfill first (using separate ALTER TABLE statements so each lock is brief), then backfill in small batched UPDATEs with a WHERE keyUsages IS NULL clause so only missing rows ar…
+2026-12-20T03:27:56Z  Scout       d20-certificate-key-usages: handed to Rehearser
+2026-12-20T03:27:56Z  Rehearser   d20-certificate-key-usages: attempt 1 handed to the agent (run durable_run_a1e16b97-878c-462a-aee6-f0c90c0ed5c8)
+2026-12-20T03:29:49Z  Rehearser   d20-certificate-key-usages: done: original hurts, median longest blocked write 30355 ms, bound 250 ms: issue-certificate failed 3 times with 40P01 (deadlock detected) while the migration ran; create-template was blocked for 30355 ms (median of 3 runs), over the bound of 250 ms; writes waited on certificates (AccessExclusiveLock), certificate_templates (AccessExclusiveLock)
+2026-12-20T03:29:49Z  Rehearser   d20-certificate-key-usages: handed to Rewriter
+2026-12-20T03:29:49Z  Rewriter    d20-certificate-key-usages: attempt 1 handed to the agent (run durable_run_ebfd3dd5-d62d-49fe-a68d-24852516a038)
+2026-12-20T03:29:49Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T03:30:35Z  Rewriter    d20-certificate-key-usages: round 1, handed to Tirion: Rewrite `target/certificate-key-usages/migrations/20240910070128_add-pki-key-usages.ts` so the migration is safe to run against the live app. Do not touch `target/certificate-key-usages/writers.ts` or add any app-like code. Do not rename or drop anything.  The migration currently does four blocking …
+2026-12-20T03:34:16Z  Rewriter    d20-certificate-key-usages: done: round 1 is commit eb8961a8
+2026-12-20T03:34:16Z  Rewriter    d20-certificate-key-usages: handed to Rehearser
+2026-12-20T03:34:16Z  Rehearser   d20-certificate-key-usages: attempt 1 handed to the agent (run durable_run_a973069e-ae02-4263-a092-632fd243d599)
+2026-12-20T03:37:28Z  Supervisor  d20-certificate-key-usages: sent back from Rehearser to Rewriter, round 2: issue-certificate was blocked for 410 ms (median of 3 runs), over the bound of 250 ms; writes waited on certificates (RowExclusiveLock)
+2026-12-20T03:37:28Z  Rewriter    d20-certificate-key-usages: attempt 1 handed to the agent (run durable_run_e9e25e00-5735-4fda-97a1-3d023725213b)
+2026-12-20T03:37:28Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T03:38:07Z  Rewriter    d20-certificate-key-usages: round 2, handed to Tirion: Rewrite target/certificate-key-usages/migrations/20240910070128_add-pki-key-usages.ts so the migration does not block the running writers (create-template, update-template, issue-certificate, revoke-certificate) beyond the 250 ms bound.  Problem with the original: it adds columns and runs two full-t…
+2026-12-20T03:50:20Z  Rewriter    d20-certificate-key-usages: done: round 2 is commit 5a8c0522
+2026-12-20T03:50:20Z  Rewriter    d20-certificate-key-usages: handed to Rehearser
+2026-12-20T03:50:20Z  Rehearser   d20-certificate-key-usages: attempt 1 handed to the agent (run durable_run_e2525a71-4f1f-48d3-b2be-a96ed309dc12)
+2026-12-20T03:51:42Z  Rehearser   d20-certificate-key-usages: done: round 2 is safe, median longest blocked write 2 ms, bound 250 ms
+2026-12-20T03:51:42Z  Rehearser   d20-certificate-key-usages: handed to Skeptic
+2026-12-20T03:51:42Z  Skeptic     d20-certificate-key-usages: attempt 1 handed to the agent (run durable_run_6c78c3df-34a7-41cf-b2b7-e74355516e47)
+2026-12-20T03:51:42Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T03:52:19Z  Supervisor  d20-certificate-key-usages: sent back from Skeptic to Rewriter, round 3: target/certificate-key-usages/migrations/20240910070128_add-pki-key-usages.ts, at "async function createFillFunction(knex: Knex): Promise<void> {": The fill function blindly sets keyUsages to digitalSignature+keyEncipherment and extendedKey…
+2026-12-20T03:52:19Z  Rewriter    d20-certificate-key-usages: attempt 1 handed to the agent (run durable_run_dd4ce22a-f806-4aff-bcdb-7d39d68c9c7c)
+2026-12-20T03:52:19Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T03:53:00Z  Rewriter    d20-certificate-key-usages: round 3, handed to Tirion: Rewrite target/certificate-key-usages/migrations/20240910070128_add-pki-key-usages.ts so it does not block the running writers. Keep the file path and the CertKeyUsage / TableName imports unchanged. Do not rename or drop anything; add columns and keep old/new shape in step by a trigger.  Steps (in t…
+2026-12-20T03:58:03Z  Rewriter    d20-certificate-key-usages: done: round 3 is commit 7e71e681
+2026-12-20T03:58:03Z  Rewriter    d20-certificate-key-usages: handed to Rehearser
+2026-12-20T03:58:03Z  Rehearser   d20-certificate-key-usages: attempt 1 handed to the agent (run durable_run_1e40b591-b720-42ac-9828-c97eb329dba6)
+2026-12-20T04:00:57Z  Supervisor  d20-certificate-key-usages: sent back from Rehearser to Rewriter, round 4: issue-certificate was blocked for 279 ms (median of 3 runs), over the bound of 250 ms
+2026-12-20T04:00:57Z  Rewriter    d20-certificate-key-usages: attempt 1 handed to the agent (run durable_run_d657dde0-cad0-447a-8728-6a7ad620c8a0)
+2026-12-20T04:00:57Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T04:01:33Z  Rewriter    d20-certificate-key-usages: round 4, handed to Tirion: Rewrite target/certificate-key-usages/migrations/20240910070128_add-pki-key-usages.ts so it no longer blocks running app writers (issue-certificate, create-template, update-template, revoke-certificate) beyond the 250 ms bound.  Constraints from prior review rounds: - Do not rename or drop anything;…
+2026-12-20T04:03:56Z  Rewriter    d20-certificate-key-usages: done: round 4 is commit 5493568d
+2026-12-20T04:03:56Z  Rewriter    d20-certificate-key-usages: handed to Rehearser
+2026-12-20T04:03:56Z  Rehearser   d20-certificate-key-usages: attempt 1 handed to the agent (run durable_run_4b3925c5-1374-4568-8ad7-460cb829509a)
+2026-12-20T04:05:19Z  Rehearser   d20-certificate-key-usages: done: round 4 is safe, median longest blocked write 6 ms, bound 250 ms
+2026-12-20T04:05:19Z  Rehearser   d20-certificate-key-usages: handed to Skeptic
+2026-12-20T04:05:19Z  Skeptic     d20-certificate-key-usages: attempt 1 handed to the agent (run durable_run_06db41b2-671d-47bf-8106-9c1b349303fa)
+2026-12-20T04:05:19Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T04:06:12Z  Skeptic     d20-certificate-key-usages: done: reviewed by nvidia/nemotron-3.5-super-vl-120b-a12b: 0 findings kept for the report, 6 dropped because the quote is not in the file
+2026-12-20T04:06:12Z  Skeptic     d20-certificate-key-usages: handed to Gatekeeper
+2026-12-20T04:06:12Z  Gatekeeper  d20-certificate-key-usages: attempt 1 handed to the agent (run durable_run_6cf85950-7222-448d-bf3b-110dd6ec3806)
+2026-12-20T04:07:27Z  GitHub      asking again: git push failed (exit 128): fatal: unable to access 'https://github.com/Ramy888/nightferry.git/': Failed to connect to github.com port 443 after 75015 ms: Couldn't connect to server
+2026-12-20T04:07:42Z  Gatekeeper  d20-certificate-key-usages: pull request #31 is at 5493568d, waiting for the quality gate
+2026-12-20T04:11:06Z  Gatekeeper  d20-certificate-key-usages: done: pull request #31 passed the quality gate at 5493568d
+2026-12-20T04:11:06Z  Gatekeeper  d20-certificate-key-usages: handed to Gatekeeper
+2026-12-20T04:11:07Z  Gatekeeper  d20-certificate-key-usages: waiting at merge: merging is off tonight; pull request #31 passed
+2026-12-20T04:11:08Z  Scout       d20-certificate-null-usages: attempt 1 handed to the agent (run durable_run_a01c50c2-ae28-4a42-8d6b-769e6cdc2808)
+2026-12-20T04:11:08Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T04:11:50Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T04:12:04Z  Scout       d20-certificate-null-usages: done: plan by nvidia/nemotron-3.5-super-vl-120b-a12b: 2 risks, 0 writers it breaks; Do not run the NULL-scrub as one big migration transaction on a 1M-row live table. Either make it idempotent and run it in small batched chunks (e.g., update a limited number of rows with NULLs per transaction using id-based pagination and a short sleep between batches) so row locks and table bloat …
+2026-12-20T04:12:04Z  Scout       d20-certificate-null-usages: handed to Rehearser
+2026-12-20T04:12:04Z  Rehearser   d20-certificate-null-usages: attempt 1 handed to the agent (run durable_run_0f28f77b-5b60-4dcd-afb8-bc3ff947e744)
+2026-12-20T04:12:46Z  Rehearser   d20-certificate-null-usages: done: original hurts, median longest blocked write 6674 ms, bound 250 ms: assign-certificate was blocked for 6674 ms (median of 3 runs), over the bound of 250 ms
+2026-12-20T04:12:46Z  Rehearser   d20-certificate-null-usages: handed to Rewriter
+2026-12-20T04:12:46Z  Rewriter    d20-certificate-null-usages: attempt 1 handed to the agent (run durable_run_1c186042-07e4-4898-ad07-db909a545dcd)
+2026-12-20T04:12:47Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T04:13:19Z  Rewriter    d20-certificate-null-usages: round 1, handed to Tirion: Rewrite only this file: target/certificate-null-usages/migrations/20260831165247_certificates-remove-null-extended-key-usages.ts  Do not touch writers.ts or any other file. Add nothing that imitates an app.  Steps, in order:  1. Keep the existing early-return guard:    `if (!(await knex.schema.hasCo…
+2026-12-20T04:16:08Z  Rewriter    d20-certificate-null-usages: done: round 1 is commit 2cf3a340
+2026-12-20T04:16:08Z  Rewriter    d20-certificate-null-usages: handed to Rehearser
+2026-12-20T04:16:08Z  Rehearser   d20-certificate-null-usages: attempt 1 handed to the agent (run durable_run_a5bb720f-545e-4d99-97ca-fee7c4a2dacd)
+2026-12-20T04:21:55Z  Rehearser   d20-certificate-null-usages: done: round 1 is safe, median longest blocked write 223 ms, bound 250 ms
+2026-12-20T04:21:55Z  Rehearser   d20-certificate-null-usages: handed to Skeptic
+2026-12-20T04:21:55Z  Skeptic     d20-certificate-null-usages: attempt 1 handed to the agent (run durable_run_b447fe0c-4e43-492c-bac9-c61765976e22)
+2026-12-20T04:21:56Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T04:23:00Z  Skeptic     d20-certificate-null-usages: done: reviewed by nvidia/nemotron-3.5-super-vl-120b-a12b: 0 findings kept for the report, 4 dropped because the quote is not in the file
+2026-12-20T04:23:00Z  Skeptic     d20-certificate-null-usages: handed to Gatekeeper
+2026-12-20T04:23:00Z  Gatekeeper  d20-certificate-null-usages: attempt 1 handed to the agent (run durable_run_d98b59ae-0f79-4798-88e2-47ca84ffb1c8)
+2026-12-20T04:24:15Z  GitHub      asking again: git push failed (exit 128): fatal: unable to access 'https://github.com/Ramy888/nightferry.git/': Failed to connect to github.com port 443 after 75016 ms: Couldn't connect to server
+2026-12-20T04:24:26Z  Gatekeeper  d20-certificate-null-usages: pull request #32 is at 2cf3a340, waiting for the quality gate
+2026-12-20T04:28:57Z  Gatekeeper  d20-certificate-null-usages: done: pull request #32 passed the quality gate at 2cf3a340
+2026-12-20T04:28:57Z  Gatekeeper  d20-certificate-null-usages: handed to Gatekeeper
+2026-12-20T04:28:58Z  Gatekeeper  d20-certificate-null-usages: waiting at merge: merging is off tonight; pull request #32 passed
+2026-12-20T04:28:59Z  Scout       d20-certificate-policy-rename: attempt 1 handed to the agent (run durable_run_1109f3b3-9001-45ec-a5fc-68ebb92f3366)
+2026-12-20T04:28:59Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T04:29:40Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T04:29:48Z  Scout       d20-certificate-policy-rename: done: plan by nvidia/nemotron-3.5-super-vl-120b-a12b: 2 risks, 4 writers it breaks; This is a breaking rename, not backward compatible: the app SQL still references pki_certificate_templates_v2 and certificateTemplateId. Do not run it against a live app that keeps using the old names. Either pause app writes in a short maintenance window, run the migration, redeploy the app using p…
+2026-12-20T04:29:48Z  Scout       d20-certificate-policy-rename: handed to Rehearser
+2026-12-20T04:29:48Z  Rehearser   d20-certificate-policy-rename: attempt 1 handed to the agent (run durable_run_af41555a-4747-4c40-aa12-3d5363e65c72)
+2026-12-20T04:30:08Z  Rehearser   d20-certificate-policy-rename: done: original hurts, median longest blocked write 1008 ms, bound 250 ms: create-policy failed 9 times with 42P01 (undefined table) while the migration ran; update-policy failed 9 times with 42P01 (undefined table) while the migration ran; create-profile failed 6 times with 42703 (undefined column) while the migration ran; and 11 more
+2026-12-20T04:30:08Z  Rehearser   d20-certificate-policy-rename: handed to Rewriter
+2026-12-20T04:30:08Z  Rewriter    d20-certificate-policy-rename: attempt 1 handed to the agent (run durable_run_cae0f7f1-b95f-4736-a01d-721a9e7a2ba4)
+2026-12-20T04:30:08Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T04:30:47Z  Rewriter    d20-certificate-policy-rename: round 1, handed to Tirion: Rewrite `target/certificate-policy-rename/migrations/20260112182952_rename-certificate-template-to-certificate-policy.ts` as a zero-downtime, additive migration. Do not add app code and do not imitate writers.ts. Do not RENAME or DROP the pre-existing objects `pki_certificate_templates_v2` or `pki_c…
+2026-12-20T04:40:44Z  Rewriter    d20-certificate-policy-rename: done: round 1 is commit 6ab29a6c
+2026-12-20T04:40:44Z  Rewriter    d20-certificate-policy-rename: handed to Rehearser
+2026-12-20T04:40:44Z  Rehearser   d20-certificate-policy-rename: attempt 1 handed to the agent (run durable_run_165e7f76-bf63-4faf-8a9a-21dc76504920)
+2026-12-20T04:42:35Z  Rehearser   d20-certificate-policy-rename: done: round 1 is safe, median longest blocked write 7 ms, bound 250 ms
+2026-12-20T04:42:35Z  Rehearser   d20-certificate-policy-rename: handed to Skeptic
+2026-12-20T04:42:36Z  Skeptic     d20-certificate-policy-rename: attempt 1 handed to the agent (run durable_run_0487aeef-4bd6-4cf7-b9ee-a53d3a1d96b5)
+2026-12-20T04:42:36Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T04:43:24Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T04:44:16Z  Supervisor  d20-certificate-policy-rename: sent back from Skeptic to Rewriter, round 2: target/certificate-policy-rename/migrations/20260112182952_rename-certificate-template-to-certificate-policy.ts, at "ids: `SELECT id FROM "${PROFILES}" WHERE "certificatePolicyId" IS NULL`,": The profile backfill list is captured after the …; target/certificate-policy-rename/migrations/20260112182952_rename-certificate-template-to-certificate-policy.ts, at "`ALTER TABLE "${PROFILES}" DROP COLUMN IF EXISTS "certificatePolicyId"`": Down drops certificatePolicyId without first rest…; target/certificate-policy-rename/contract/20260201000000_drop-certificate-template-names.ts, at "await trx.raw(`ALTER TABLE pki_certificate_profiles DROP COLUMN IF EXISTS "certificateTemplateId"`);": The contract drops the old column withou…; and 4 more
+2026-12-20T04:44:16Z  Rewriter    d20-certificate-policy-rename: attempt 1 handed to the agent (run durable_run_9cdac1be-6e04-445c-8697-cee79121c248)
+2026-12-20T04:44:16Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T04:45:29Z  Rewriter    d20-certificate-policy-rename: round 2, handed to Tirion: Rewrite the zero-downtime rename migration for target/certificate-policy-rename. The old migration renamed pki_certificate_templates_v2 -> pki_certificate_policy and certificateTemplateId -> certificatePolicyId with ACCESS EXCLUSIVE locks, breaking the live writers. The new migration must be purely …
+2026-12-20T04:50:53Z  Rewriter    d20-certificate-policy-rename: done: round 2 is commit d13c94dd
+2026-12-20T04:50:53Z  Rewriter    d20-certificate-policy-rename: handed to Rehearser
+2026-12-20T04:50:53Z  Rehearser   d20-certificate-policy-rename: attempt 1 handed to the agent (run durable_run_b34b4aeb-5d3d-475b-88d7-de7e692002ea)
+2026-12-20T04:52:46Z  Rehearser   d20-certificate-policy-rename: done: round 2 is safe, median longest blocked write 11 ms, bound 250 ms
+2026-12-20T04:52:46Z  Rehearser   d20-certificate-policy-rename: handed to Skeptic
+2026-12-20T04:52:46Z  Skeptic     d20-certificate-policy-rename: attempt 1 handed to the agent (run durable_run_5fb0c767-a351-43b9-9cf9-5ff5a1bf1a50)
+2026-12-20T04:52:46Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T04:53:17Z  Skeptic     d20-certificate-policy-rename: done: reviewed by nvidia/nemotron-3.5-super-vl-120b-a12b: 0 findings kept for the report, 3 dropped because the quote is not in the file
+2026-12-20T04:53:17Z  Skeptic     d20-certificate-policy-rename: handed to Gatekeeper
+2026-12-20T04:53:17Z  Gatekeeper  d20-certificate-policy-rename: attempt 1 handed to the agent (run durable_run_8005b3e4-77dc-4355-967c-0494ee358a58)
+2026-12-20T04:54:34Z  GitHub      asking again: git ls-remote failed (exit 128): fatal: unable to access 'https://github.com/Ramy888/nightferry.git/': Failed to connect to github.com port 443 after 75004 ms: Couldn't connect to server
+2026-12-20T04:54:46Z  Gatekeeper  d20-certificate-policy-rename: pull request #33 is at d13c94dd, waiting for the quality gate
+2026-12-20T04:58:32Z  Gatekeeper  d20-certificate-policy-rename: done: pull request #33 passed the quality gate at d13c94dd
+2026-12-20T04:58:32Z  Gatekeeper  d20-certificate-policy-rename: handed to Gatekeeper
+2026-12-20T04:58:33Z  Gatekeeper  d20-certificate-policy-rename: waiting at merge: merging is off tonight; pull request #33 passed
+2026-12-20T04:58:34Z  Scout       d20-folder-index: attempt 1 handed to the agent (run durable_run_a09df664-2fcf-4bce-9bd7-a108cd9f4cca)
+2026-12-20T04:58:34Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T04:59:08Z  Scout       d20-folder-index: done: plan by nvidia/nemotron-3.5-super-vl-120b-a12b: 2 risks, 0 writers it breaks; Replace the plain t.index() / t.dropIndex() with CONCURRENTLY variants issued via knex.raw (e.g. CREATE INDEX CONCURRENTLY ... ON \"secret_folders\" (\"parentId\", \"name\")) so the migration takes only SHARE UPDATE EXCLUSIVE / does not block INSERT and UPDATE during the multi-second scan of 1M rows…
+2026-12-20T04:59:08Z  Scout       d20-folder-index: handed to Rehearser
+2026-12-20T04:59:08Z  Rehearser   d20-folder-index: attempt 1 handed to the agent (run durable_run_a559d453-1cc5-4584-8b14-7949cd030997)
+2026-12-20T04:59:28Z  Rehearser   d20-folder-index: done: original hurts, median longest blocked write 671 ms, bound 250 ms: update-folder was blocked for 671 ms (median of 3 runs), over the bound of 250 ms; writes waited on secret_folders (ShareLock)
+2026-12-20T04:59:28Z  Rehearser   d20-folder-index: handed to Rewriter
+2026-12-20T04:59:28Z  Rewriter    d20-folder-index: attempt 1 handed to the agent (run durable_run_840fb84e-8b48-48b7-a981-511699b343e8)
+2026-12-20T04:59:28Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T05:00:02Z  Rewriter    d20-folder-index: round 1, handed to Tirion: Rewrite target/folder-index/migrations/20250319134021_recursive-folder-index.ts so the index on secret_folders is built and removed without blocking create-folder (INSERT) or update-folder (UPDATE). Do not add app code; do not rename or drop anything else; keep the old and new shape in step.  Steps,…
+2026-12-20T05:02:33Z  Rewriter    d20-folder-index: done: round 1 is commit e5358f8a
+2026-12-20T05:02:33Z  Rewriter    d20-folder-index: handed to Rehearser
+2026-12-20T05:02:33Z  Rehearser   d20-folder-index: attempt 1 handed to the agent (run durable_run_ac532e25-31ec-44cf-b01c-18bd570209c3)
+2026-12-20T05:04:03Z  Rehearser   d20-folder-index: done: round 1 is safe, median longest blocked write 4 ms, bound 250 ms
+2026-12-20T05:04:03Z  Rehearser   d20-folder-index: handed to Skeptic
+2026-12-20T05:04:03Z  Skeptic     d20-folder-index: attempt 1 handed to the agent (run durable_run_9a0ee638-1aa8-420c-965e-facfc7d0a3ec)
+2026-12-20T05:04:03Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T05:04:41Z  Supervisor  d20-folder-index: sent back from Skeptic to Rewriter, round 2: target/folder-index/migrations/20250319134021_recursive-folder-index.ts, at "// Both statements wait for open transactions without blocking a write, so they may wait longer than a write may.": The comment misstates lock behavior: CREATE/DRO…; target/folder-index/migrations/20250319134021_recursive-folder-index.ts, at "// The name Knex gave the index in the original migration, so that the schema stays the same.": The comment names the wrong migration; it attributes the index name…
+2026-12-20T05:04:41Z  Rewriter    d20-folder-index: attempt 1 handed to the agent (run durable_run_10420cb7-df5f-4309-abff-3820f0dfd099)
+2026-12-20T05:04:41Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T05:05:17Z  Rewriter    d20-folder-index: round 2, handed to Tirion: Rewrite target/folder-index/migrations/20250319134021_recursive-folder-index.ts so the index on secret_folders("parentId", "name") is created/dropped CONCURRENTLY and never runs inside Knex's migration transaction.  Steps, in order, all in that one file: 1. Keep the existing imports (Knex type, Tabl…
+2026-12-20T05:07:13Z  Rewriter    d20-folder-index: done: round 2 is commit 1c1f62a3
+2026-12-20T05:07:13Z  Rewriter    d20-folder-index: handed to Rehearser
+2026-12-20T05:07:13Z  Rehearser   d20-folder-index: attempt 1 handed to the agent (run durable_run_a89299af-d05a-4d2f-99d1-98bfa05a259e)
+2026-12-20T05:08:36Z  Rehearser   d20-folder-index: done: round 2 is safe, median longest blocked write 6 ms, bound 250 ms
+2026-12-20T05:08:36Z  Rehearser   d20-folder-index: handed to Skeptic
+2026-12-20T05:08:36Z  Skeptic     d20-folder-index: attempt 1 handed to the agent (run durable_run_20bf1ff1-9b6a-472d-8550-63927256bd6b)
+2026-12-20T05:08:37Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T05:09:15Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T05:09:18Z  Skeptic     d20-folder-index: done: reviewed by nvidia/nemotron-3.5-super-vl-120b-a12b: 1 findings kept for the report
+2026-12-20T05:09:18Z  Skeptic     d20-folder-index: handed to Gatekeeper
+2026-12-20T05:09:18Z  Gatekeeper  d20-folder-index: attempt 1 handed to the agent (run durable_run_fc0f7759-779b-4755-a221-a8cc6cdb3f1d)
+2026-12-20T05:09:26Z  Gatekeeper  d20-folder-index: pull request #34 is at 1c1f62a3, waiting for the quality gate
+2026-12-20T05:12:50Z  Gatekeeper  d20-folder-index: done: pull request #34 passed the quality gate at 1c1f62a3
+2026-12-20T05:12:50Z  Gatekeeper  d20-folder-index: handed to Gatekeeper
+2026-12-20T05:12:51Z  Gatekeeper  d20-folder-index: waiting at merge: merging is off tonight; pull request #34 passed
+2026-12-20T05:12:52Z  Scout       d20-metadata-certificate: attempt 1 handed to the agent (run durable_run_6a812c40-6038-412e-ace5-c7d28e01c44e)
+2026-12-20T05:12:52Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T05:13:38Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T05:14:02Z  Scout       d20-metadata-certificate: done: plan by nvidia/nemotron-3.5-super-vl-120b-a12b: 4 risks, 2 writers it breaks; Run the column additions and foreign keys first (brief ACCESS EXCLUSIVE), then create the indexes CONCURRENTLY so they do not block inserts on the 1M-row resource_metadata table; split the migration into small transactions and use lock timeouts. For the down path, drop indexes first, then columns, a…
+2026-12-20T05:14:02Z  Scout       d20-metadata-certificate: handed to Rehearser
+2026-12-20T05:14:02Z  Rehearser   d20-metadata-certificate: attempt 1 handed to the agent (run durable_run_d2330027-ec50-4cbf-94a9-b702a4df16f3)
+2026-12-20T05:14:20Z  Rehearser   d20-metadata-certificate: done: original hurts, median longest blocked write 376 ms, bound 250 ms: revoke-certificate was blocked for 376 ms (median of 3 runs), over the bound of 250 ms; writes waited on certificates (ShareRowExclusiveLock), resource_metadata (AccessExclusiveLock)
+2026-12-20T05:14:20Z  Rehearser   d20-metadata-certificate: handed to Rewriter
+2026-12-20T05:14:20Z  Rewriter    d20-metadata-certificate: attempt 1 handed to the agent (run durable_run_394c9610-3bc7-4d82-a9a6-fe4b9fbdcc5c)
+2026-12-20T05:14:20Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T05:15:14Z  Rewriter    d20-metadata-certificate: round 1, handed to Tirion: Rewrite target/metadata-certificate/migrations/20260227211617_add-certificate-to-resource-metadata.ts so it does not block the running app on the 1,000,000-row resource_metadata table or the certificates table.  Constraints and invariants - Do not rename or drop any existing column, table, index, or…
+2026-12-20T05:18:45Z  Rewriter    d20-metadata-certificate: done: round 1 is commit 8d8c2aac
+2026-12-20T05:18:45Z  Rewriter    d20-metadata-certificate: handed to Rehearser
+2026-12-20T05:18:45Z  Rehearser   d20-metadata-certificate: attempt 1 handed to the agent (run durable_run_bfa58acf-c788-4e77-9189-dac7e1e243cf)
+2026-12-20T05:20:03Z  Rehearser   d20-metadata-certificate: done: round 1 is safe, median longest blocked write 1 ms, bound 250 ms
+2026-12-20T05:20:03Z  Rehearser   d20-metadata-certificate: handed to Skeptic
+2026-12-20T05:20:04Z  Skeptic     d20-metadata-certificate: attempt 1 handed to the agent (run durable_run_1c977f57-0877-46c9-8e55-3c843d6f6d4e)
+2026-12-20T05:20:04Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T05:20:47Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T05:21:01Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T05:21:43Z  Supervisor  d20-metadata-certificate: sent back from Skeptic to Rewriter, round 2: target/metadata-certificate/migrations/20260227211617_add-certificate-to-resource-metadata.ts, at "// The foreign keys have the names Knex gave them, the second cut to the 63 bytes Postgres keeps, so `dropForeign` finds them.": A comment th…
+2026-12-20T05:21:43Z  Rewriter    d20-metadata-certificate: attempt 1 handed to the agent (run durable_run_d4627c03-6dd8-4647-a222-43f51884ec08)
+2026-12-20T05:21:44Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T05:22:36Z  Rewriter    d20-metadata-certificate: round 2, handed to Tirion: Rewrite target/metadata-certificate/migrations/20260227211617_add-certificate-to-resource-metadata.ts so it does not block the running app on a 1M-row resource_metadata table. Keep TableName imports from "../../secret-tables.ts". Keep all four columns (certificateId, certificateRequestId, certificat…
+2026-12-20T05:25:24Z  Rewriter    d20-metadata-certificate: done: round 2 is commit 62b9d093
+2026-12-20T05:25:24Z  Rewriter    d20-metadata-certificate: handed to Rehearser
+2026-12-20T05:25:25Z  Rehearser   d20-metadata-certificate: attempt 1 handed to the agent (run durable_run_c8781d35-c25a-436a-ae6d-25ae38c92a93)
+2026-12-20T05:26:46Z  Rehearser   d20-metadata-certificate: done: round 2 is safe, median longest blocked write 2 ms, bound 250 ms
+2026-12-20T05:26:46Z  Rehearser   d20-metadata-certificate: handed to Skeptic
+2026-12-20T05:26:46Z  Skeptic     d20-metadata-certificate: attempt 1 handed to the agent (run durable_run_5a8dec51-ac2c-4748-bd31-e638f5b1a0c2)
+2026-12-20T05:26:47Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T05:27:25Z  Skeptic     d20-metadata-certificate: done: reviewed by nvidia/nemotron-3.5-super-vl-120b-a12b: 2 findings kept for the report, 1 dropped because the quote is not in the file
+2026-12-20T05:27:25Z  Skeptic     d20-metadata-certificate: handed to Gatekeeper
+2026-12-20T05:27:25Z  Gatekeeper  d20-metadata-certificate: attempt 1 handed to the agent (run durable_run_543ab080-8fcc-42c8-9501-ea30eecdabe7)
+2026-12-20T05:28:40Z  GitHub      asking again: git push failed (exit 128): fatal: unable to access 'https://github.com/Ramy888/nightferry.git/': Failed to connect to github.com port 443 after 75014 ms: Couldn't connect to server
+2026-12-20T05:28:54Z  Gatekeeper  d20-metadata-certificate: pull request #35 is at 62b9d093, waiting for the quality gate
+2026-12-20T05:33:39Z  Gatekeeper  d20-metadata-certificate: done: pull request #35 passed the quality gate at 62b9d093
+2026-12-20T05:33:39Z  Gatekeeper  d20-metadata-certificate: handed to Gatekeeper
+2026-12-20T05:33:40Z  Gatekeeper  d20-metadata-certificate: waiting at merge: merging is off tonight; pull request #35 passed
+2026-12-20T05:33:41Z  Scout       d20-secret-indexes: attempt 1 handed to the agent (run durable_run_85a50261-85bc-4386-b475-a2701d2d2292)
+2026-12-20T05:33:41Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T05:34:21Z  Scout       d20-secret-indexes: done: plan by nvidia/nemotron-3.5-super-vl-120b-a12b: 2 risks, 0 writers it breaks; Run the index creation non-concurrently is unsafe on a 1M-row table because it holds a SHARE lock (inside a transaction) that blocks create-secret and update-secret for the duration of the build. Instead, create the index outside a transaction using CREATE INDEX CONCURRENTLY so it only takes SHARE U…
+2026-12-20T05:34:21Z  Scout       d20-secret-indexes: handed to Rehearser
+2026-12-20T05:34:21Z  Rehearser   d20-secret-indexes: attempt 1 handed to the agent (run durable_run_5254c0f4-2437-4b3a-a19c-6405891a7485)
+2026-12-20T05:34:42Z  Rehearser   d20-secret-indexes: done: original hurts, median longest blocked write 728 ms, bound 250 ms: update-secret was blocked for 728 ms (median of 3 runs), over the bound of 250 ms; writes waited on secrets (ShareLock)
+2026-12-20T05:34:42Z  Rehearser   d20-secret-indexes: handed to Rewriter
+2026-12-20T05:34:42Z  Rewriter    d20-secret-indexes: attempt 1 handed to the agent (run durable_run_4acc4a43-39e0-49ff-8752-fbad17b1e98a)
+2026-12-20T05:34:42Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T05:35:26Z  Rewriter    d20-secret-indexes: round 1, handed to Tirion: Rewrite `target/secret-indexes/migrations/20240522225402_secrets-index-on-folder-id-user-id.ts` so the index is built without stalling create-secret/update-secret. Do not create or modify app code; do not touch `target/secret-indexes/writers.ts` except to read it for context. Do not rename or drop a…
+2026-12-20T05:38:22Z  Rewriter    d20-secret-indexes: done: round 1 is commit 21808ded
+2026-12-20T05:38:22Z  Rewriter    d20-secret-indexes: handed to Rehearser
+2026-12-20T05:38:22Z  Rehearser   d20-secret-indexes: attempt 1 handed to the agent (run durable_run_34e84127-03f9-44bd-9416-03634d8df5c6)
+2026-12-20T05:39:48Z  Rehearser   d20-secret-indexes: done: round 1 is safe, median longest blocked write 5 ms, bound 250 ms
+2026-12-20T05:39:48Z  Rehearser   d20-secret-indexes: handed to Skeptic
+2026-12-20T05:39:48Z  Skeptic     d20-secret-indexes: attempt 1 handed to the agent (run durable_run_75273403-af8d-4eca-945c-3cb835999357)
+2026-12-20T05:39:48Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T05:40:20Z  Skeptic     d20-secret-indexes: done: reviewed by nvidia/nemotron-3.5-super-vl-120b-a12b: 0 findings kept for the report, 1 dropped because the quote is not in the file
+2026-12-20T05:40:20Z  Skeptic     d20-secret-indexes: handed to Gatekeeper
+2026-12-20T05:40:20Z  Gatekeeper  d20-secret-indexes: attempt 1 handed to the agent (run durable_run_ad0bdf46-2188-427e-a5ce-a65780694924)
+2026-12-20T05:40:26Z  Gatekeeper  d20-secret-indexes: pull request #36 is at 21808ded, waiting for the quality gate
+2026-12-20T05:44:11Z  Gatekeeper  d20-secret-indexes: done: pull request #36 passed the quality gate at 21808ded
+2026-12-20T05:44:11Z  Gatekeeper  d20-secret-indexes: handed to Gatekeeper
+2026-12-20T05:44:11Z  Gatekeeper  d20-secret-indexes: waiting at merge: merging is off tonight; pull request #36 passed
+2026-12-20T05:45:26Z  GitHub      asking again: git fetch failed (exit 128): fatal: unable to access 'https://github.com/Ramy888/nightferry.git/': Failed to connect to github.com port 443 after 75012 ms: Couldn't connect to server
+2026-12-20T05:45:32Z  Scout       d20-token-indexes: attempt 1 handed to the agent (run durable_run_d37c15ad-8ef9-4dbf-8821-b8682d213bf0)
+2026-12-20T05:45:33Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T05:46:16Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T05:46:51Z  Scout       d20-token-indexes: done: plan by nvidia/nemotron-3.5-super-vl-120b-a12b: 4 risks, 3 writers it breaks; Use CREATE INDEX CONCURRENTLY and DROP INDEX CONCURRENTLY (or schedule drops off-peak) so long-running SHARE/SHARE ROW EXCLUSIVE locks are not held on the 1,000,000-row table while the app writes. Keep the statement_timeout change session-scoped and ensure app writers have adequate lock timeouts so …
+2026-12-20T05:46:51Z  Scout       d20-token-indexes: handed to Rehearser
+2026-12-20T05:46:52Z  Rehearser   d20-token-indexes: attempt 1 handed to the agent (run durable_run_f968b82c-6086-46f5-ab05-d971e1518bf4)
+2026-12-20T05:47:10Z  Rehearser   d20-token-indexes: done: original hurts, median longest blocked write 541 ms, bound 250 ms: revoke-token was blocked for 541 ms (median of 3 runs), over the bound of 250 ms; writes waited on identity_access_tokens (ShareLock)
+2026-12-20T05:47:10Z  Rehearser   d20-token-indexes: handed to Rewriter
+2026-12-20T05:47:10Z  Rewriter    d20-token-indexes: attempt 1 handed to the agent (run durable_run_dda52144-8884-45f3-a705-1c78ebf10474)
+2026-12-20T05:47:10Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T05:47:49Z  Rewriter    d20-token-indexes: round 1, handed to Tirion: Rewrite target/token-indexes/migrations/20250710022434_add-index-for-access-token.ts. Do not add app code, writers, triggers, or anything imitating the application. Do not rename or drop any table or column; keep TableName.IdentityAccessToken and both index names exactly as they are.  The measured p…
+2026-12-20T05:50:30Z  Rewriter    d20-token-indexes: done: round 1 is commit 9c36fc3a
+2026-12-20T05:50:30Z  Rewriter    d20-token-indexes: handed to Rehearser
+2026-12-20T05:50:31Z  Rehearser   d20-token-indexes: attempt 1 handed to the agent (run durable_run_5ec0f797-532b-4251-9e2d-a96179692364)
+2026-12-20T05:51:49Z  Rehearser   d20-token-indexes: done: round 1 is safe, median longest blocked write 3 ms, bound 250 ms
+2026-12-20T05:51:49Z  Rehearser   d20-token-indexes: handed to Skeptic
+2026-12-20T05:51:49Z  Skeptic     d20-token-indexes: attempt 1 handed to the agent (run durable_run_27eef62a-9ad9-4fbb-a3ed-f59a91b61c0c)
+2026-12-20T05:51:50Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T05:52:29Z  Supervisor  d20-token-indexes: sent back from Skeptic to Rewriter, round 2: target/token-indexes/migrations/20250710022434_add-index-for-access-token.ts, at "await client.query(`SET lock_timeout = '${original.lock}'`);": `down` issues `DROP INDEX CONCURRENTLY IF EXISTS` while `lock_timeout` is 5 minutes; a concurre…
+2026-12-20T05:52:29Z  Rewriter    d20-token-indexes: attempt 1 handed to the agent (run durable_run_57518121-0dbc-41f4-83d0-745ca10a0f9f)
+2026-12-20T05:52:29Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T05:53:14Z  Rewriter    d20-token-indexes: round 2, handed to Tirion: Rewrite the migration file target/token-indexes/migrations/20250710022434_add-index-for-access-token.ts. Do not add any app code and do not imitate the writers in target/token-indexes/writers.ts. Do not rename or drop any table or column; only add/drop the two indexes by their existing names.  Step …
+2026-12-20T05:56:17Z  Rewriter    d20-token-indexes: done: round 2 is commit c057c5b1
+2026-12-20T05:56:17Z  Rewriter    d20-token-indexes: handed to Rehearser
+2026-12-20T05:56:17Z  Rehearser   d20-token-indexes: attempt 1 handed to the agent (run durable_run_2d56ac4f-2499-4684-9c41-871990056570)
+2026-12-20T05:57:35Z  Rehearser   d20-token-indexes: done: round 2 is safe, median longest blocked write 3 ms, bound 250 ms
+2026-12-20T05:57:35Z  Rehearser   d20-token-indexes: handed to Skeptic
+2026-12-20T05:57:35Z  Skeptic     d20-token-indexes: attempt 1 handed to the agent (run durable_run_c4727b5c-a0b2-4276-9ce9-9018304486ff)
+2026-12-20T05:57:35Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T05:58:08Z  Skeptic     d20-token-indexes: done: reviewed by nvidia/nemotron-3.5-super-vl-120b-a12b: 0 findings kept for the report, 2 dropped because the quote is not in the file
+2026-12-20T05:58:08Z  Skeptic     d20-token-indexes: handed to Gatekeeper
+2026-12-20T05:58:08Z  Gatekeeper  d20-token-indexes: attempt 1 handed to the agent (run durable_run_16a57d81-a5ba-4847-a1c1-f710871f511b)
+2026-12-20T05:58:17Z  Gatekeeper  d20-token-indexes: pull request #37 is at c057c5b1, waiting for the quality gate
+2026-12-20T06:02:43Z  Gatekeeper  d20-token-indexes: done: pull request #37 passed the quality gate at c057c5b1
+2026-12-20T06:02:43Z  Gatekeeper  d20-token-indexes: handed to Gatekeeper
+2026-12-20T06:02:43Z  Gatekeeper  d20-token-indexes: waiting at merge: merging is off tonight; pull request #37 passed
+2026-12-20T06:02:44Z  Scout       d20-user-email-case: attempt 1 handed to the agent (run durable_run_270584f9-81a0-4966-a1ee-f40acc4bc686)
+2026-12-20T06:02:44Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T06:03:24Z  Scout       d20-user-email-case: done: plan by nvidia/nemotron-3.5-super-vl-120b-a12b: 3 risks, 3 writers it breaks; Run the migration online with zero-downtime techniques: (1) add the index with CREATE INDEX CONCURRENTLY so it does not block writes; (2) backfill email/username in small batches (e.g., using a loop with LIMIT and WHERE id > last_id) inside short transactions so row locks are held briefly and do not…
+2026-12-20T06:03:24Z  Scout       d20-user-email-case: handed to Rehearser
+2026-12-20T06:03:24Z  Rehearser   d20-user-email-case: attempt 1 handed to the agent (run durable_run_128ffdc1-d344-47d6-96fe-004c0ae437b5)
+2026-12-20T06:03:45Z  Rehearser   d20-user-email-case: done: original hurts, median longest blocked write 1003 ms, bound 250 ms: verify-email failed 3 times with 40P01 (deadlock detected) while the migration ran; login failed 3 times with 40P01 (deadlock detected) while the migration ran; sign-up was blocked for 1003 ms (median of 3 runs), over the bound of 250 ms; writes waited on users (ShareLock)
+2026-12-20T06:03:45Z  Rehearser   d20-user-email-case: handed to Rewriter
+2026-12-20T06:03:45Z  Rewriter    d20-user-email-case: attempt 1 handed to the agent (run durable_run_75576bdf-6d19-4bb9-8ec8-f1f0d7d6a19e)
+2026-12-20T06:03:45Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T06:04:27Z  Rewriter    d20-user-email-case: round 1, handed to Tirion: Rewrite target/user-email-case/migrations/20250430174352_email-case-change.ts so the migration runs online without blocking sign-up, verify-email, or login. Do not imitate app code and do not touch target/user-email-case/writers.ts. Do not rename or drop any column or table; keep the existing Users …
+2026-12-20T06:11:10Z  Rewriter    d20-user-email-case: done: round 1 is commit 93f58d68
+2026-12-20T06:11:10Z  Rewriter    d20-user-email-case: handed to Rehearser
+2026-12-20T06:11:10Z  Rehearser   d20-user-email-case: attempt 1 handed to the agent (run durable_run_cbd04b1f-eae7-416d-8bc6-e45b1fea60c4)
+2026-12-20T06:12:35Z  Rehearser   d20-user-email-case: done: round 1 is safe, median longest blocked write 3 ms, bound 250 ms
+2026-12-20T06:12:35Z  Rehearser   d20-user-email-case: handed to Skeptic
+2026-12-20T06:12:36Z  Skeptic     d20-user-email-case: attempt 1 handed to the agent (run durable_run_d9567f8e-9c18-418f-b542-1a8d318a3215)
+2026-12-20T06:12:36Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T06:13:09Z  Supervisor  d20-user-email-case: sent back from Skeptic to Rewriter, round 2: target/user-email-case/migrations/20250430174352_email-case-change.ts, at "export const config = { transaction: false };": A migration marked non-transactional performs DDL and data changes without atomicity: if the backfill fails partway, …; target/user-email-case/migrations/20250430174352_email-case-change.ts, at "const KEY_INDEX = `${TableName.Users}_email_case_key_idx`;": The index name says it is for email case, but it is a helper index on hash(id) used to walk both the ema…
+2026-12-20T06:13:09Z  Rewriter    d20-user-email-case: attempt 1 handed to the agent (run durable_run_00cc8f48-ccd6-42e6-b180-ada0ae578ddf)
+2026-12-20T06:13:09Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T06:14:02Z  Rewriter    d20-user-email-case: round 2, handed to Tirion: Rewrite target/user-email-case/migrations/20250430174352_email-case-change.ts so the email/username lowercasing and the lower(username) index run online with zero downtime. Do not imitate app code; do not touch writers.ts except as noted. Do not rename or drop any column; old and new shapes stay in …
+2026-12-20T06:15:59Z  Rewriter    d20-user-email-case: done: round 2 is commit 676b74d1
+2026-12-20T06:15:59Z  Rewriter    d20-user-email-case: handed to Rehearser
+2026-12-20T06:15:59Z  Rehearser   d20-user-email-case: attempt 1 handed to the agent (run durable_run_b1fe8c5b-3b34-4ddc-b8e7-b04ee1923ba6)
+2026-12-20T06:17:18Z  Rehearser   d20-user-email-case: done: round 2 is safe, median longest blocked write 5 ms, bound 250 ms
+2026-12-20T06:17:18Z  Rehearser   d20-user-email-case: handed to Skeptic
+2026-12-20T06:17:19Z  Skeptic     d20-user-email-case: attempt 1 handed to the agent (run durable_run_0606402b-b20b-4ee7-903c-392a50ebebe6)
+2026-12-20T06:17:19Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T06:18:04Z  Skeptic     d20-user-email-case: done: reviewed by nvidia/nemotron-3.5-super-vl-120b-a12b: 4 findings kept for the report, 1 dropped because the quote is not in the file
+2026-12-20T06:18:04Z  Skeptic     d20-user-email-case: handed to Gatekeeper
+2026-12-20T06:18:04Z  Gatekeeper  d20-user-email-case: attempt 1 handed to the agent (run durable_run_17095634-786d-4bd8-a84e-15cd1f51cc22)
+2026-12-20T06:18:12Z  Gatekeeper  d20-user-email-case: pull request #38 is at 676b74d1, waiting for the quality gate
+2026-12-20T06:22:16Z  Gatekeeper  d20-user-email-case: done: pull request #38 passed the quality gate at 676b74d1
+2026-12-20T06:22:16Z  Gatekeeper  d20-user-email-case: handed to Gatekeeper
+2026-12-20T06:22:17Z  Gatekeeper  d20-user-email-case: waiting at merge: merging is off tonight; pull request #38 passed
+2026-12-20T06:22:17Z  Supervisor  night over: 0 done, 12 waiting, 0 parked
+2026-12-20T06:22:17Z  Reporter    the Morning Report is runs/d20/report.md
+2026-12-20T06:22:18Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T06:22:36Z  Reporter    the summary is refused: the number 20260824173421 is not in the report; the number 20240802181901 is not in the report
+2026-12-20T06:22:37Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-20T06:22:51Z  Reporter    the summary is accepted

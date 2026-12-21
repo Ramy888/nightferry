@@ -1,0 +1,29 @@
+{
+  "unit": "n1-certificate-project",
+  "round": 2,
+  "sha": "c57337b1dd6ab29dd20e17eb58987d865ecd37a4",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "verdict": "send_back",
+  "sentBack": false,
+  "findings": [],
+  "dropped": [
+    {
+      "file": "test/target/certificate-project-online.test.ts",
+      "quote": "export const SYNC = \"certificates_project_from_authority\";",
+      "problem": "This is not a line in the test file; the real defect is in online.ts where SYNC is hard-coded as the trigger/function name but down() and the contract step drop `DROP TRIGGER IF EXISTS ${SYNC} ON ...` and `DROP FUNCTION IF EXISTS ${SYNC}()` using the same constant, so they are consistent — no problem there. The actual problem: nothing in the code registers or documents that a person must run the contract step, and the migration's `up` leaves the trigger in place permanently, but this is by design per the README, so not a finding. Discarding.",
+      "change": "No change; the SYNC naming is consistent across online.ts, the migration, and the contract step."
+    },
+    {
+      "file": "target/certificate-project/migrations/20250429203304_certificates-ca-relation-removal.ts",
+      "quote": "async function requireProject(knex: Knex): Promise<void> {\n  if (!(await isNullable(knex, \"projectId\")) || (await defaultProject(knex)) === null) return;\n  // ACCESS EXCLUSIVE, for a change to the catalog only. Dropped first in case an interrupted run left it NOT VALID.\n  await briefly(knex, async (trx) => {\n    await trx.raw(`ALTER TABLE \"${TABLE}\" DROP CONSTRAINT IF EXISTS \"${PROJECT_CHECK}\"`);\n    await trx.raw(`ALTER TABLE \"${TABLE}\" ADD CONSTRAINT \"${PROJECT_CHECK}\" CHECK (\"projectId\" IS NOT NULL) NOT VALID`);\n  });\n  await knex.raw(`ALTER TABLE \"${TABLE}\" VALIDATE CONSTRAINT \"${PROJECT_CHECK}\"`);\n  // The valid check spares SET NOT NULL from reading the rows. In one statement Postgres would drop the check first.\n  await briefly(knex, async (trx) => {\n    await trx.raw(`ALTER TABLE \"${TABLE}\" ALTER COLUMN \"projectId\" SET NOT NULL`);\n    await trx.raw(`ALTER TABLE \"${TABLE}\" DROP CONSTRAINT \"${PROJECT_CHECK}\"`);\n  });\n}",
+      "problem": "If an interrupted run stops between SET NOT NULL and DROP CONSTRAINT, projectId ends NOT NULL with a valid leftover check; a later up() sees projectId already NOT NULL and returns early, so the redundant certificates_projectid_not_null check is never removed and the final schema keeps a check the design intended to drop.",
+      "change": "In requireProject, when projectId is already not nullable, also drop PROJECT_CHECK idempotently before returning, so completed and interrupted runs converge on a constraint-free NOT NULL column."
+    },
+    {
+      "file": "test/target/certificate-project-online.test.ts",
+      "quote": "it(\"lets the running release write while it waits for a long transaction on certificates\", async () => {\n    const outcome = await whileAppWrites(async (client) => {\n      await client.query(\"SET lock_timeout = '250ms'\");\n      // Long enough for the migration to queue for its lock again.\n      for (let n = 1; n <= 20; n++) {\n        await write(client, oldWriters, n);\n        await sleep(50);\n      }\n    });\n\n    expect(outcome).toMatchObject({ status: \"fulfilled\" });\n    expect(await disagreeing()).toEqual([0, 0]);\n  });",
+      "problem": "The test never measures how long any app write was blocked or that briefly actually retried; it only asserts the outer migration promise settled, so a migration that takes the certificate lock once and holds it through the whole backfill would pass even though writes would queue behind it.",
+      "change": "Record each write's elapsed time and assert every write completes well under the 250 ms lock_timeout, and assert the migration observed a relation lock wait (briefly retried), so the test proves writes are not blocked for the migration's lock."
+    }
+  ]
+}

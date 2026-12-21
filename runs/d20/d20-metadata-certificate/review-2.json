@@ -1,0 +1,30 @@
+{
+  "unit": "d20-metadata-certificate",
+  "round": 2,
+  "sha": "62b9d0938ca5ca7eb0465ff861697ca7d2b2d0a9",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "verdict": "send_back",
+  "sentBack": false,
+  "findings": [
+    {
+      "file": "target/metadata-certificate/migrations/20260227211617_add-certificate-to-resource-metadata.ts",
+      "quote": "// The foreign keys keep the names the original migration gave them: what Knex generates, as Postgres stores it in 63 bytes.",
+      "problem": "The comment misstates how the names are produced. The migration hardcodes the constraint names; it does not ask Knex to generate them, and `up` never reads any name from Knex or from the original migration. The names are literal strings chosen to match what the original produced.",
+      "change": "Reword the comment so it says the names are hardcoded to match the original migration's generated constraint names (which fit Postgres's 63-byte identifier limit), not that Knex generates them in this file."
+    },
+    {
+      "file": "test/target/metadata-certificate.test.ts",
+      "quote": "await Promise.all([migrateTo(url, migrations, \"latest\"), writeDuringBuild()]);",
+      "problem": "The concurrency test can deadlock: `writeDuringBuild` blocks waiting for `pg_stat_progress_create_index` to show a row before it issues the new-release writes, while the migration's concurrent index build itself needs a lock on `resource_metadata`; those writes are the very load that can make the build wait, so the build may never start progressing and the test hangs instead of proving both releases can write during the build.",
+      "change": "Restructure the test so the writes begin independently of the index-build progress signal (for example, start the new-release writer immediately and separately assert the build later ran to completion), removing the circular wait between the build starting and the writes being issued."
+    }
+  ],
+  "dropped": [
+    {
+      "file": "target/metadata-certificate/migrations/20260227211617_add-certificate-to-resource-metadata.ts",
+      "quote": "// Does nothing when an earlier run has validated it.\n  await client.query(`ALTER TABLE ${TABLE} VALIDATE CONSTRAINT \"${foreignKey}\"`);",
+      "problem": "`VALIDATE CONSTRAINT` is not a no-op when the constraint is already valid: Postgres re-scans the table to re-verify every row, so an interrupted-and-re-run migration repeats a potentially long validating scan instead of skipping it, contradicting the README's claim that a re-run skips what is already there.",
+      "change": "Guard the validate with a check of `pg_constraint.convalidated` so it only runs `VALIDATE CONSTRAINT` when the constraint exists but is still not valid, making a re-run skip an already-valid constraint."
+    }
+  ]
+}

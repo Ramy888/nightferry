@@ -1,0 +1,35 @@
+{
+  "unit": "n1-certificate-project",
+  "round": 1,
+  "sha": "5ef17fd2617b27d5e5c637027e233e8c9cfabfab",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "verdict": "send_back",
+  "sentBack": true,
+  "findings": [
+    {
+      "file": "target/certificate-project/migrations/20250429203304_certificates-ca-relation-removal.ts",
+      "quote": "// Also finishes a key that an interrupted run left NOT VALID: only adding it is skipped when it exists, never validating.",
+      "problem": "ensureProjectKey skips validation entirely when the constraint already exists, so a re-run after an interruption that left the key NOT VALID never validates it; the comment claiming it finishes a NOT VALID key is a lie.",
+      "change": "When the constraint already exists, validate it instead of returning early, so an interrupted NOT VALID key is finished on re-run."
+    },
+    {
+      "file": "target/certificate-project/migrations/20250429203304_certificates-ca-relation-removal.ts",
+      "quote": "await trx.raw(`ALTER TABLE \"${TABLE}\" ADD COLUMN IF NOT EXISTS \"projectId\" varchar(255)`);",
+      "problem": "The column is added as plain varchar(255) with no default and no NOT NULL, so certificates written by the running release between the column add and the trigger creation (same statement, but the trigger only fires on caId writes) and, more importantly, any existing certificate without caId never receives a project from copyProjects, leaving NULLs that make the later SET NOT NULL fail with 23502.",
+      "change": "Either backfill every certificate (including those without caId, using a sensible default project) before requireProject, or do not impose NOT NULL on rows the trigger and backfill cannot populate."
+    },
+    {
+      "file": "target/certificate-project/online.ts",
+      "quote": "WHERE cert.\"id\" = batch.\"id\" AND ca.\"id\" = cert.\"caId\" AND cert.\"projectId\" IS DISTINCT FROM ca.\"projectId\"",
+      "problem": "copyProjects only updates certificates that have a caId matching an authority, so certificates issued without an authority keep NULL projectId forever, and the final NOT NULL requirement cannot be satisfied for them.",
+      "change": "Decide the intended project for authority-less certificates and backfill them too, or drop the NOT NULL requirement so nullable projectId remains honest."
+    },
+    {
+      "file": "test/target/certificate-project-online.test.ts",
+      "quote": "expect((await schema()).certificates!.triggers).toHaveLength(1);",
+      "problem": "Immediately after contract.up drops the sync trigger, the test asserts exactly one trigger remains, which either duplicates an unrelated trigger without naming it or asserts the wrong count; it does not actually verify the sync trigger was removed.",
+      "change": "Assert that the certificates_project_from_authority trigger is absent after contract.up and present again after contract.down."
+    }
+  ],
+  "dropped": []
+}

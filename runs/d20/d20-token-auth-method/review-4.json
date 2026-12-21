@@ -1,0 +1,47 @@
+{
+  "unit": "d20-token-auth-method",
+  "round": 4,
+  "sha": "7b1e1842ea77a1d6ac18a0b4ac81d6f9dbe3230e",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "verdict": "send_back",
+  "sentBack": false,
+  "findings": [],
+  "dropped": [
+    {
+      "file": "target/token-auth-method/migrations/20241014084900_identity-multiple-auth-methods.ts",
+      "quote": "// Otherwise Postgres may read the whole table for every batch, instead of going on from where the last one ended.\n    await trx.raw(\"SET LOCAL enable_seqscan = off\");",
+      "problem": "disable_seqscan only affects the planner of the current transaction and does not guarantee index use; the real problem is that ctid > ? cannot use a B-tree index because ctid is not indexed. The comment names a cause that is not the real one, and leaving seqscan off for every batch is a global planner override that can change plans for unrelated queries in the same session.",
+      "change": "Remove the SET LOCAL enable_seqscan = off line and its misleading comment; rely on the ctid pagination and SKIP LOCKED to page through the table without a sequential scan of locked rows."
+    },
+    {
+      "file": "target/token-auth-method/migrations/20241014084900_identity-multiple-auth-methods.ts",
+      "quote": "export async function up(knex: Knex): Promise<void> {\n  await addColumn(knex);\n  await followIdentities(knex);\n  // The check also refuses an update of a token that is not filled yet, so the tokens to keep are filled before it is there.\n  await clearUnfilled(knex, \"fillable\");\n  await refuseNewNulls(knex);\n  // Until the check was there, an identity without an auth method could still log in.\n  await clearUnfilled(knex, \"total\");\n  await setNotNull(knex);\n}",
+      "problem": "refuseNewNulls drops and re-adds the same check constraint on every run, but down already drops it and setNotNull drops it again after validation, so a repeated run or an interrupted re-run can fail with \"constraint already exists\" or operate on a constraint that is already gone; the idempotency of up is not as uniform as the README claims.",
+      "change": "Make refuseNewNulls idempotent by only adding the constraint when it does not already exist (guard with to_regclass or IF NOT EXISTS equivalent), matching the hasColumn guard used elsewhere."
+    },
+    {
+      "file": "target/token-auth-method/migrations/20241014084900_identity-multiple-auth-methods.ts",
+      "quote": "// first we remove identities without auth method that is unused\n    // ! We delete all access tokens where the identity has no auth method set!\n    // ! Which means un-configured identities that for some reason have access tokens, will have their access tokens deleted.",
+      "problem": "This quoted block is upstream's deleted code shown for context in the diff, but the actual current file does not contain it; more importantly the rewritten code still performs the same delete in DELETE_UNCONFIGURED while the comment at the top of the sweep says batches skip locked tokens and come back for them, which is false within a single sweep: once ctid advances past a locked token it is never revisited until the next full pass, so \"comes back for them\" only describes clearUnfilled's outer loop, not the batch itself.",
+      "change": "Rewrite the comment above the batch loop or the sweep doc comment so it accurately says that a single sweep advances past locked tokens and that clearUnfilled repeats whole sweeps to come back for them."
+    },
+    {
+      "file": "target/token-auth-method/migrations/20241014084900_identity-multiple-auth-methods.ts",
+      "quote": "async function sweep(knex: Knex, { verb, sql }: Sweep): Promise<void> {\n  let batches = 0;\n  let total = 0;\n  for (let batch = await runBatch(knex, sql, \"(0,0)\"); batch.last !== null; batch = await runBatch(knex, sql, batch.last)) {\n    if (batch.changed === 0) continue;\n    batches += 1;\n    total += batch.changed;\n    console.log(`Batch ${batches}: ${verb} ${batch.changed} access tokens <> Total ${verb}: ${total}`);\n    await defaultSleep(BATCH_PAUSE_MS);\n  }\n}",
+      "problem": "When every token on a page is locked by the app, changed is 0 but last still advances past them; the loop then continues past those locked tokens without updating them, and sweep never returns to them within this pass. It relies on clearUnfilled starting a brand-new sweep from \"(0,0)\", but nothing in sweep documents or guarantees that re-entry, so a backfill interrupted while tokens are locked can leave them unfilled until an operator manually re-runs the whole migration.",
+      "change": "Add a comment or restructure so that it is explicit that sweep only makes one forward pass and that the caller must repeat sweep from the start to revisit locked tokens, or track locked positions and retry them within the same sweep."
+    },
+    {
+      "file": "target/token-auth-method/test/target/token-auth-method-online.test.ts",
+      "quote": "expect(lines).toContain(`Batch 3: updated 500 access tokens <> Total updated: ${ROWS}`);\n      expect(lines).toContain(\"Batch 2: deleted 500 access tokens <> Total deleted: 1500\");",
+      "problem": "The test hard-codes batch numbers and sizes that depend on the exact interleaving of FILL then DELETE sweeps; if batching or ordering changes the test asserts on implementation detail rather than on the outcome, which is a weakened test that can pass while the migration misbehaves or fail while it is correct.",
+      "change": "Replace the brittle line-number assertions with checks on the final state: no unconfigured tokens remain, exactly ROWS tokens remain, and every remaining token has a non-null authMethod."
+    },
+    {
+      "file": "target/token-auth-method/README.md",
+      "quote": "It adds a check that the column is filled, NOT VALID, so that no new token comes without an auth method. Then it repeats\n  steps 3 and 4 for the tokens that came before the check did.",
+      "problem": "The README says step 5 repeats steps 3 and 4 for tokens that came before the check, but the code runs clearUnfilled(fillable) before refuseNewNulls and clearUnfilled(total) after it; there is no second fill pass after the check is added, so tokens inserted between the fill and the check that lack an authMethod are not filled before the check goes on, and the check would reject them at insert time rather than being backfilled.",
+      "change": "Correct the README to describe the actual order: fill before the check, add NOT VALID check, then delete remaining unfilled tokens, then validate and set NOT NULL."
+    }
+  ]
+}

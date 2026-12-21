@@ -1,0 +1,34 @@
+{
+  "unit": "n1-event-outbox",
+  "round": 1,
+  "sha": "4497bb627d38fda23ca0eb8ab0aadff7c9dac6b7",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "risks": [
+    {
+      "statement": "await knex(TableName.EventOutbox)\n      .whereNull(\"eventId\")\n      .update({ eventId: knex.raw(\"gen_random_uuid()\") });",
+      "lock": "ROW EXCLUSIVE (row-level locks on every row where eventId IS NULL)",
+      "blocks": "claim and settle UPDATEs on the same rows; insert may wait on conflicting rows",
+      "why": "A large UPDATE over a 1M-row table locks each matching row for the duration of the statement. If many rows still have a NULL eventId, this holds row locks long enough to collide with the app's claim/settle UPDATE ... FOR UPDATE SKIP LOCKED statements, causing lock waits or timeouts."
+    },
+    {
+      "statement": "await knex.schema.alterTable(TableName.EventOutbox, (t) => {\n      t.uuid(\"eventId\").notNullable().defaultTo(knex.raw(\"gen_random_uuid()\")).alter();\n    });",
+      "lock": "ACCESS EXCLUSIVE on event_outbox",
+      "blocks": "ALL app statements (insert, claim, settle) for the full duration of the table scan",
+      "why": "SET NOT NULL requires a sequential scan of all 1M rows to verify no NULLs exist. ACCESS EXCLUSIVE is held for the entire scan, blocking even reads. On a 1M-row table this scan takes seconds to minutes, during which insert/claim/settle all queue and fail."
+    },
+    {
+      "statement": "await knex.schema.raw(`DROP INDEX IF EXISTS \"${IDEMPOTENCY_INDEX}\"`);",
+      "lock": "SHARE ROW EXCLUSIVE on event_outbox",
+      "blocks": "insert, claim, settle (all take ROW EXCLUSIVE)",
+      "why": "DROP INDEX holds SHARE ROW EXCLUSIVE, which conflicts with ROW EXCLUSIVE needed by INSERT/UPDATE/DELETE. Writes are blocked until the index drop finishes."
+    },
+    {
+      "statement": "await knex.schema.alterTable(TableName.EventOutbox, (t) => {\n      t.dropColumn(\"idempotencyKey\");\n    });",
+      "lock": "ACCESS EXCLUSIVE on event_outbox",
+      "blocks": "ALL app statements (insert, claim, settle)",
+      "why": "DROP COLUMN takes ACCESS EXCLUSIVE and rewrites the table's tuple descriptors. With 1M rows this is not instantaneous; all table access is blocked for the duration."
+    }
+  ],
+  "breaksRunningApp": [],
+  "approach": "Do not run this migration as written against a live table. Split it into safe steps: (1) backfill eventId in small batched UPDATEs with sleep between batches to avoid long row-lock holds; (2) add the DEFAULT only (catalog change, fast); (3) create a CONCURRENT unique index on (consumer, eventId) if it does not exist; (4) SET NOT NULL using pg_constraint validation trick (add NOT NULL constraint NOT VALID, then VALIDATE CONSTRAINT concurrently) instead of ALTER COLUMN SET NOT NULL; (5) DROP INDEX CONCURRENTLY for idempotency_idx; (6) DROP COLUMN only after confirming no queries reference idempotencyKey, accepting a brief ACCESS EXCLUSIVE window. No app statements fail after the migration completes because none reference idempotencyKey and all provide or COALESCE eventId, but the migration itself will block or time out all writers while it runs."
+}

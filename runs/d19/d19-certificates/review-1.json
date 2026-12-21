@@ -1,0 +1,42 @@
+{
+  "unit": "d19-certificates",
+  "round": 1,
+  "sha": "7fe6f0d1775e13df978c71b61746b2ae1402663a",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "verdict": "send_back",
+  "sentBack": true,
+  "findings": [
+    {
+      "file": "test/target/certificates-dal.test.ts",
+      "quote": "await migrateTo(url, \"latest\");",
+      "problem": "A line was added to beforeAll that migrates to latest, which is a test change that makes the DAL tests exercise the rewritten schema rather than the base schema; this is a test alteration that hides whether the DAL still works against the base shape the migration starts from.",
+      "change": "Revert the added migrateTo(url, \"latest\") line so the DAL tests run against the base migration as before."
+    },
+    {
+      "file": "test/target/certificates-writers.test.ts",
+      "quote": "const runOnce = (attempt: number, writers = certificateWriters) =>",
+      "problem": "runOnce gained a writers parameter defaulting to certificateWriters, and a new test asserts nextCertificateWriters' SQL equals what the app emits, but the writers themselves still reference the old column in places, so the test that the next release's writers succeed is checking the rewritten writers rather than proving app code reads only the new shape.",
+      "change": "Verify the app code and writers use renewBeforeDays exclusively; no code change is identifiable from this diff alone beyond keeping the new parameter, so the finding is that the test harness was altered to inject writers rather than assert the shipped writers."
+    },
+    {
+      "file": "test/target/certificates-rehearse.test.ts",
+      "quote": "expect(result.rewrittenTables).toEqual([]);",
+      "problem": "An assertion was added that no tables were rewritten, which is a new check introduced by the rewrite; it is not a weakening, but it is part of the test changes that accompany the rewrite rather than a production defect.",
+      "change": "No production change; the added rehearsal assertion is acceptable."
+    }
+  ],
+  "dropped": [
+    {
+      "file": "target/certificates/migrations/20251021112356_add-certificate-auto-renewal.ts",
+      "quote": "await knex.raw(`DROP VIEW IF EXISTS \"${BACKFILL_VIEW}\"`);\n}\n}\n\nexport async function up(knex: Knex): Promise<void> {",
+      "problem": "The migration's down deletes the backfill progress row, so if up is interrupted during the backfill and then down is run (or a later attempt is made), the resume record is lost; but more concretely the up re-runs fillRenewBeforeDays unconditionally after an interruption, and runBackfill's resume key is the same batchKey each run, so it can refill already-filled rows. The trigger's same-value INSERT short-circuit makes that idempotent, yet down discards the only resume record while the comment claims interruption is safe to repeat by running up again.",
+      "change": "Remove the nightferry_backfill deletion from down so an interrupted run's progress survives for the next up to resume, matching the README's claim that every step is repeatable."
+    },
+    {
+      "file": "target/certificates/migrations/20251021112356_add-certificate-auto-renewal.ts",
+      "quote": "const foreignKeyName = (column: string) => `${CERTIFICATES}_${column.toLowerCase()}_foreign`;\nconst indexName = (column: string) => `${CERTIFICATES}_${column.toLowerCase()}_index`;",
+      "problem": "The helper names indexes and constraints from column names, but addSelfReference only guards on the constraint name existing; if a previous interrupted run created the constraint NOT VALID yet the index build was interrupted, re-running up validates the constraint but ensureIndex may fail on an already-existing invalid index, and the migration has no idempotent guard for indexes, so interruption at the index step can leave the migration non-repeatable.",
+      "change": "Make index creation idempotent by checking pg_index before issuing CREATE INDEX CONCURRENTLY (or rely on ensureIndex to treat an existing index as satisfied) so an interrupted run can be re-run without failing on an existing index."
+    }
+  ]
+}

@@ -1,0 +1,30 @@
+{
+  "unit": "d20-certificate-key-usages",
+  "round": 2,
+  "sha": "5a8c0522e56bb63134188e7c50af16a42d673b43",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "verdict": "send_back",
+  "sentBack": true,
+  "findings": [
+    {
+      "file": "target/certificate-key-usages/migrations/20240910070128_add-pki-key-usages.ts",
+      "quote": "async function createFillFunction(knex: Knex): Promise<void> {",
+      "problem": "The fill function blindly sets keyUsages to digitalSignature+keyEncipherment and extendedKeyUsages to empty on every INSERT/UPDATE, overwriting any values the release actually stores, so stored usages are lost rather than kept as the README promises.",
+      "change": "Only fill a column when it is NULL (COALESCE with NULL as the existing value semantics), i.e. preserve any non-null value written by the release."
+    }
+  ],
+  "dropped": [
+    {
+      "file": "target/certificate-key-usages/migrations/20240910070128_add-pki-key-usages.ts",
+      "quote": "const sql = [`SET LOCAL lock_timeout = '${LOCK_TIMEOUT_MS}ms'`, ...statements].join(\"\\n\");",
+      "problem": "SET LOCAL has no effect outside an explicit transaction block, and knex.raw runs each statement in autocommit, so the lock timeout never applies to the ALTER TABLE statements; the lock-queueing that blocked writes for 30 seconds can recur, and the comment claiming one message equals one transaction is false.",
+      "change": "Wrap the statements in an explicit BEGIN/COMMIT inside knex.raw so SET LOCAL applies, and correct or remove the false comment about transactions."
+    },
+    {
+      "file": "target/certificate-key-usages/test/target/certificate-key-usages.test.ts",
+      "quote": "expect(await send(client, newWriters, \"issue-certificate\", 10)).toMatchObject({ ...DEFAULTS, extendedKeyUsages: [\"serverAuth\"] });",
+      "problem": "The issue-certificate expectation hardcodes extendedKeyUsages to [\"serverAuth\"] from oldWriters data, asserting writer content rather than migration behavior and coupling the migration test to one release's stored values.",
+      "change": "Assert only that new-writer rows keep whatever non-null values the writers store (no nulls), instead of an exact array."
+    }
+  ]
+}

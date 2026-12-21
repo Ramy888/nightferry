@@ -1,0 +1,22 @@
+{
+  "unit": "d20-certificate-null-usages",
+  "round": 1,
+  "sha": "07cd1445574dc2801fd2b6044ad0aed12f2a70ec",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "risks": [
+    {
+      "statement": "UPDATE \"${TableName.Certificate}\" SET \"extendedKeyUsages\" = array_remove(\"extendedKeyUsages\", NULL::text) WHERE array_position(\"extendedKeyUsages\", NULL::text) IS NOT NULL",
+      "lock": "ROW EXCLUSIVE lock on \"certificates\" (plus row-level exclusive locks on every row whose array contains NULL), held for the whole migration transaction",
+      "blocks": "Any certificate needing an exclusive row the migration is also scrubbing; most notably revoke-certificate and assign-certificate (UPDATE ... WHERE id = $n) will wait row-to-row if they hit a row the migration has locked, and the long single transaction on a 1,000,000-row table causes bloat/replication lag. Table-level it only conflicts with SHARE or stronger (ALTER TABLE, CREATE INDEX, VACUUM FULL), not with the app's own INSERT/UPDATE.",
+      "why": "An UPDATE takes ROW EXCLUSIVE and locks each row it actually rewrites until COMMIT/ROLLBACK. knex runs a migration inside one transaction, so with 1M rows the scan and the NULL-removing rewrites hold those row locks and the ROW EXCLUSIVE table lock until the migration finishes. ROW EXCLUSIVE is compatible with the app's INSERT/UPDATE table locks, so the app is not blocked at the table level, only on overlapping rows and by the transaction duration."
+    },
+    {
+      "statement": "if (!(await knex.schema.hasColumn(TableName.Certificate, \"extendedKeyUsages\"))) return;",
+      "lock": "ACCESS SHARE lock on \"certificates\" for the duration of the existence check only",
+      "blocks": "Nothing practically; it only conflicts with ACCESS EXCLUSIVE operations such as ALTER TABLE / DROP TABLE.",
+      "why": "hasColumn issues a quick column-existence query (ACCESS SHARE), which is released immediately and is compatible with all app reads and writes."
+    }
+  ],
+  "breaksRunningApp": [],
+  "approach": "Do not run the NULL-scrub as one big migration transaction on a 1M-row live table. Either make it idempotent and run it in small batched chunks (e.g., update a limited number of rows with NULLs per transaction using id-based pagination and a short sleep between batches) so row locks and table bloat stay bounded, or run it during low traffic and monitor replication lag. Because the migration only removes NULL array elements and adds no constraint or column change, none of issue-certificate / revoke-certificate / import-certificate / assign-certificate fail after it completes; the risk is only during the long UPDATE, not after. Keep down as a no-op since the removed NULLs carried no value."
+}

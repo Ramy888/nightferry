@@ -1,0 +1,47 @@
+{
+  "unit": "n1-token-indexes",
+  "round": 1,
+  "sha": "b62373b99e72d523be52208d9a43e0210dd55093",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "risks": [
+    {
+      "statement": "CREATE INDEX IF NOT EXISTS idx_iat_identity_id \n          ON ${TableName.IdentityAccessToken} (\"identityId\")",
+      "lock": "SHARE lock on identity_access_tokens",
+      "blocks": "INSERT, UPDATE, DELETE (ROW EXCLUSIVE) on identity_access_tokens during the 1M-row index build",
+      "why": "CREATE INDEX holds SHARE for the full scan/build; SHARE conflicts with ROW EXCLUSIVE writes from login, renew-token, revoke-token"
+    },
+    {
+      "statement": "CREATE INDEX IF NOT EXISTS idx_iat_ua_client_secret_id \n          ON ${TableName.IdentityAccessToken} (\"identityUAClientSecretId\")",
+      "lock": "SHARE lock on identity_access_tokens",
+      "blocks": "INSERT, UPDATE, DELETE (ROW EXCLUSIVE) on identity_access_tokens during the second 1M-row index build",
+      "why": "Same SHARE-vs-ROW EXCLUSIVE conflict; two sequential builds extend the write stall"
+    },
+    {
+      "statement": "DROP INDEX IF EXISTS idx_iat_identity_id",
+      "lock": "ACCESS EXCLUSIVE lock on identity_access_tokens",
+      "blocks": "all access to identity_access_tokens, including SELECT and all app writes",
+      "why": "DROP INDEX takes ACCESS EXCLUSIVE, conflicting with every lock mode"
+    },
+    {
+      "statement": "DROP INDEX IF EXISTS idx_iat_ua_client_secret_id",
+      "lock": "ACCESS EXCLUSIVE lock on identity_access_tokens",
+      "blocks": "all access to identity_access_tokens, including SELECT and all app writes",
+      "why": "Same ACCESS EXCLUSIVE block on reads and writes"
+    }
+  ],
+  "breaksRunningApp": [
+    {
+      "writer": "login",
+      "reason": "INSERT INTO identity_access_tokens needs ROW EXCLUSIVE; blocked (and may time out) while CREATE INDEX holds SHARE during both builds on the 1M-row table"
+    },
+    {
+      "writer": "renew-token",
+      "reason": "UPDATE identity_access_tokens ... WHERE id = $2 needs ROW EXCLUSIVE; blocked while CREATE INDEX holds SHARE during both builds"
+    },
+    {
+      "writer": "revoke-token",
+      "reason": "UPDATE identity_access_tokens ... WHERE id = $2 needs ROW EXCLUSIVE; blocked while CREATE INDEX holds SHARE during both builds"
+    }
+  ],
+  "approach": "Replace plain CREATE INDEX with CREATE INDEX CONCURRENTLY IF NOT EXISTS for each index, and DROP INDEX with DROP INDEX CONCURRENTLY in down, so writes are not blocked by SHARE/ACCESS EXCLUSIVE locks on the 1M-row table. Keep statement_timeout changes session-scoped."
+}

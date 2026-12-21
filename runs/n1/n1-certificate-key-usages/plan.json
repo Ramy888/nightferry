@@ -1,0 +1,63 @@
+{
+  "unit": "n1-certificate-key-usages",
+  "round": 1,
+  "sha": "c5c42d6bc00dce8818f006644221261fb379b675",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "risks": [
+    {
+      "statement": "await knex.schema.alterTable(TableName.CertificateTemplate, (tb) => { if (!hasKeyUsagesCol) { tb.specificType(\"keyUsages\", \"text[]\"); } if (!hasExtendedKeyUsagesCol) { tb.specificType(\"extendedKeyUsages\", \"text[]\"); } });",
+      "lock": "ACCESS EXCLUSIVE on certificate_templates",
+      "blocks": "create-template and update-template writers (INSERT/UPDATE need ROW EXCLUSIVE; also blocked by any concurrent lock request)",
+      "why": "ADD COLUMN on certificate_templates. For a no-default nullable column Postgres only updates the catalog and does not rewrite the heap, so the lock is held for milliseconds on a 200-row table, but while held it conflicts with concurrent inserts and updates on that table."
+    },
+    {
+      "statement": "await knex(TableName.CertificateTemplate).update({ keyUsages: [CertKeyUsage.DIGITAL_SIGNATURE, CertKeyUsage.KEY_ENCIPHERMENT] });",
+      "lock": "ROW EXCLUSIVE on certificate_templates (UPDATE all 200 rows)",
+      "blocks": "create-template and update-template writers because UPDATEs on the same rows conflict with each other (row-level and possibly page-level contention)",
+      "why": "Backfill updates every existing template row at once; on 200 rows it is fast but serializes with the app's create-template/update-template writers on certificate_templates."
+    },
+    {
+      "statement": "await knex(TableName.CertificateTemplate).update({ extendedKeyUsages: [] });",
+      "lock": "ROW EXCLUSIVE on certificate_templates (UPDATE all 200 rows)",
+      "blocks": "create-template and update-template writers on certificate_templates",
+      "why": "Second backfill update on the same small table; again serializes with app writers, though brief."
+    },
+    {
+      "statement": "await knex.schema.alterTable(TableName.Certificate, (tb) => { if (!doesCertTableHaveKeyUsages) { tb.specificType(\"keyUsages\", \"text[]\"); } if (!doesCertTableHaveExtendedKeyUsages) { tb.specificType(\"extendedKeyUsages\", \"text[]\"); } });",
+      "lock": "ACCESS EXCLUSIVE on certificates",
+      "blocks": "issue-certificate (INSERT) and revoke-certificate (UPDATE) writers on certificates",
+      "why": "ADD COLUMN on certificates. No default so Postgres does not rewrite the 1,000,000-row heap; it is a catalog-only change, so the ACCESS EXCLUSIVE lock is held briefly. However, ACCESS EXCLUSIVE conflicts with ROW EXCLUSIVE, so any concurrent certificate INSERT or UPDATE must wait until the catalog update finishes. Even a brief lock on a million-row table can spike latency if writers are arriving continuously."
+    },
+    {
+      "statement": "await knex(TableName.Certificate).update({ keyUsages: [CertKeyUsage.DIGITAL_SIGNATURE, CertKeyUsage.KEY_ENCIPHERMENT] });",
+      "lock": "ROW EXCLUSIVE on certificates (UPDATE all 1,000,000 rows)",
+      "blocks": "issue-certificate and revoke-certificate writers on certificates",
+      "why": "Backfill updates every row in certificates at once. This holds ROW EXCLUSIVE for the duration of the update (potentially seconds to minutes on 1,000,000 rows), generates substantial WAL, bloats the table, and conflicts with concurrent issue-certificate INSERTs and revoke-certificate UPDATEs. Rows being backfilled can also block or be blocked by app UPDATEs on the same rows."
+    },
+    {
+      "statement": "await knex(TableName.Certificate).update({ extendedKeyUsages: [] });",
+      "lock": "ROW EXCLUSIVE on certificates (UPDATE all 1,000,000 rows)",
+      "blocks": "issue-certificate and revoke-certificate writers on certificates",
+      "why": "Second full-table backfill update on certificates; again holds ROW EXCLUSIVE for a long duration, conflicts with app writers, and compounds table bloat and WAL."
+    }
+  ],
+  "breaksRunningApp": [
+    {
+      "writer": "create-template",
+      "reason": "After migration the certificate_templates table has new keyUsages and extendedKeyUsages columns; the insert does not list them, so it still works unless the app's ORM/Knex client has a cached stale schema or a NOT NULL/default mismatch is introduced. Main impact is contention during migration: the ACCESS EXCLUSIVE ALTER TABLE and the backfill UPDATEs block INSERTs on certificate_templates."
+    },
+    {
+      "writer": "update-template",
+      "reason": "Same as create-template: the update statement does not reference the new columns, but during migration the ACCESS EXCLUSIVE ALTER TABLE and the full-table backfill UPDATEs on certificate_templates block UPDATEs on that table."
+    },
+    {
+      "writer": "issue-certificate",
+      "reason": "After migration the certificates table has new keyUsages and extendedKeyUsages columns; the insert does not list them, so it still works unless the app's ORM/Knex client has a cached stale schema. During migration the ACCESS EXCLUSIVE ALTER TABLE and the two full-table backfill UPDATEs block INSERTs on certificates."
+    },
+    {
+      "writer": "revoke-certificate",
+      "reason": "The update does not reference the new columns, but during migration the long-running full-table backfill UPDATEs on certificates block UPDATEs on that table and can cause lock-queueing and latency spikes."
+    }
+  ],
+  "approach": "Run the schema changes and backfills separately and safely. Add the four nullable text[] columns with separate ALTER TABLE ADD COLUMN statements (each brief ACCESS EXCLUSIVE, no table rewrite), then backfill in small batched UPDATEs by id range rather than one full-table UPDATE, so ROW EXCLUSIVE is held only briefly per batch and app writers are not blocked for minutes. Alternatively add columns with DEFAULT so Postgres can fill them without an explicit backfill, or perform backfills during low traffic and monitor lock waits."
+}

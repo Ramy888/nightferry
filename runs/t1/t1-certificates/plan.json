@@ -1,0 +1,163 @@
+{
+  "unit": "t1-certificates",
+  "round": 1,
+  "sha": "2aa380990b70f30800b752036baff023caa9b3ca",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "risks": [
+    {
+      "statement": "t.renameColumn(\"autoRenewDays\", \"renewBeforeDays\");",
+      "lock": "ACCESS EXCLUSIVE on \"pki_api_enrollment_configs\"",
+      "blocks": "create-api-config, update-api-config, and all reads/writes on \"pki_api_enrollment_configs\"",
+      "why": "RENAME COLUMN requires ACCESS EXCLUSIVE; even on 10k rows it excludes all concurrent access until the catalog change commits"
+    },
+    {
+      "statement": "t.integer(\"renewBeforeDays\").nullable();",
+      "lock": "ACCESS EXCLUSIVE on \"certificates\"",
+      "blocks": "issue-certificate, revoke-certificate, and all writes to \"certificates\"",
+      "why": "ALTER TABLE ADD COLUMN takes ACCESS EXCLUSIVE; nullable no-default adds are fast metadata changes on Postgres 11+, but the lock still blocks writers on the 1M-row table for the statement duration"
+    },
+    {
+      "statement": "t.uuid(\"renewedFromCertificateId\").nullable();",
+      "lock": "ACCESS EXCLUSIVE on \"certificates\"",
+      "blocks": "issue-certificate, revoke-certificate, and all writes to \"certificates\"",
+      "why": "ALTER TABLE ADD COLUMN takes ACCESS EXCLUSIVE; nullable no-default adds are fast metadata changes on Postgres 11+, but the lock still blocks writers on the 1M-row table for the statement duration"
+    },
+    {
+      "statement": "t.uuid(\"renewedByCertificateId\").nullable();",
+      "lock": "ACCESS EXCLUSIVE on \"certificates\"",
+      "blocks": "issue-certificate, revoke-certificate, and all writes to \"certificates\"",
+      "why": "ALTER TABLE ADD COLUMN takes ACCESS EXCLUSIVE; nullable no-default adds are fast metadata changes on Postgres 11+, but the lock still blocks writers on the 1M-row table for the statement duration"
+    },
+    {
+      "statement": "t.text(\"renewalError\").nullable();",
+      "lock": "ACCESS EXCLUSIVE on \"certificates\"",
+      "blocks": "issue-certificate, revoke-certificate, and all writes to \"certificates\"",
+      "why": "ALTER TABLE ADD COLUMN takes ACCESS EXCLUSIVE; nullable no-default adds are fast metadata changes on Postgres 11+, but the lock still blocks writers on the 1M-row table for the statement duration"
+    },
+    {
+      "statement": "t.string(\"keyAlgorithm\").nullable();",
+      "lock": "ACCESS EXCLUSIVE on \"certificates\"",
+      "blocks": "issue-certificate, revoke-certificate, and all writes to \"certificates\"",
+      "why": "ALTER TABLE ADD COLUMN takes ACCESS EXCLUSIVE; nullable no-default adds are fast metadata changes on Postgres 11+, but the lock still blocks writers on the 1M-row table for the statement duration"
+    },
+    {
+      "statement": "t.string(\"signatureAlgorithm\").nullable();",
+      "lock": "ACCESS EXCLUSIVE on \"certificates\"",
+      "blocks": "issue-certificate, revoke-certificate, and all writes to \"certificates\"",
+      "why": "ALTER TABLE ADD COLUMN takes ACCESS EXCLUSIVE; nullable no-default adds are fast metadata changes on Postgres 11+, but the lock still blocks writers on the 1M-row table for the statement duration"
+    },
+    {
+      "statement": "t.foreign(\"renewedFromCertificateId\").references(\"id\").inTable(TableName.Certificate).onDelete(\"SET NULL\");",
+      "lock": "SHARE ROW EXCLUSIVE on \"certificates\"",
+      "blocks": "issue-certificate, revoke-certificate",
+      "why": "ADD FOREIGN KEY validates existing rows and takes SHARE ROW EXCLUSIVE, conflicting with ROW EXCLUSIVE locks needed by INSERT/UPDATE/DELETE; self-referential on 1M rows (NULL values validate quickly, but the lock is still held)"
+    },
+    {
+      "statement": "t.foreign(\"renewedByCertificateId\").references(\"id\").inTable(TableName.Certificate).onDelete(\"SET NULL\");",
+      "lock": "SHARE ROW EXCLUSIVE on \"certificates\"",
+      "blocks": "issue-certificate, revoke-certificate",
+      "why": "ADD FOREIGN KEY validates existing rows and takes SHARE ROW EXCLUSIVE, conflicting with ROW EXCLUSIVE locks needed by INSERT/UPDATE/DELETE; self-referential on 1M rows (NULL values validate quickly, but the lock is still held)"
+    },
+    {
+      "statement": "t.index(\"renewedFromCertificateId\");",
+      "lock": "SHARE on \"certificates\"",
+      "blocks": "issue-certificate, revoke-certificate",
+      "why": "Non-concurrent CREATE INDEX takes SHARE lock and scans the full 1M-row table, blocking INSERT/UPDATE/DELETE for the duration of the index build"
+    },
+    {
+      "statement": "t.index(\"renewedByCertificateId\");",
+      "lock": "SHARE on \"certificates\"",
+      "blocks": "issue-certificate, revoke-certificate",
+      "why": "Non-concurrent CREATE INDEX takes SHARE lock and scans the full 1M-row table, blocking INSERT/UPDATE/DELETE for the duration of the index build"
+    },
+    {
+      "statement": "t.index(\"renewBeforeDays\");",
+      "lock": "SHARE on \"certificates\"",
+      "blocks": "issue-certificate, revoke-certificate",
+      "why": "Non-concurrent CREATE INDEX takes SHARE lock and scans the full 1M-row table, blocking INSERT/UPDATE/DELETE for the duration of the index build"
+    },
+    {
+      "statement": "t.dropForeign([\"renewedFromCertificateId\"]);",
+      "lock": "ACCESS EXCLUSIVE on \"certificates\"",
+      "blocks": "issue-certificate, revoke-certificate, and all access to \"certificates\"",
+      "why": "Dropping a foreign key constraint via ALTER TABLE takes ACCESS EXCLUSIVE, excluding all concurrent access"
+    },
+    {
+      "statement": "t.dropForeign([\"renewedByCertificateId\"]);",
+      "lock": "ACCESS EXCLUSIVE on \"certificates\"",
+      "blocks": "issue-certificate, revoke-certificate, and all access to \"certificates\"",
+      "why": "Dropping a foreign key constraint via ALTER TABLE takes ACCESS EXCLUSIVE, excluding all concurrent access"
+    },
+    {
+      "statement": "t.dropIndex(\"renewedFromCertificateId\");",
+      "lock": "ACCESS EXCLUSIVE on \"certificates\"",
+      "blocks": "issue-certificate, revoke-certificate, and all access to \"certificates\"",
+      "why": "Dropping an index via ALTER TABLE takes ACCESS EXCLUSIVE, excluding all concurrent access"
+    },
+    {
+      "statement": "t.dropIndex(\"renewedByCertificateId\");",
+      "lock": "ACCESS EXCLUSIVE on \"certificates\"",
+      "blocks": "issue-certificate, revoke-certificate, and all access to \"certificates\"",
+      "why": "Dropping an index via ALTER TABLE takes ACCESS EXCLUSIVE, excluding all concurrent access"
+    },
+    {
+      "statement": "t.dropIndex(\"renewBeforeDays\");",
+      "lock": "ACCESS EXCLUSIVE on \"certificates\"",
+      "blocks": "issue-certificate, revoke-certificate, and all access to \"certificates\"",
+      "why": "Dropping an index via ALTER TABLE takes ACCESS EXCLUSIVE, excluding all concurrent access"
+    },
+    {
+      "statement": "t.dropColumn(\"renewBeforeDays\");",
+      "lock": "ACCESS EXCLUSIVE on \"certificates\"",
+      "blocks": "issue-certificate, revoke-certificate, and all access to \"certificates\"",
+      "why": "Dropping a column via ALTER TABLE takes ACCESS EXCLUSIVE, excluding all concurrent access"
+    },
+    {
+      "statement": "t.dropColumn(\"renewedFromCertificateId\");",
+      "lock": "ACCESS EXCLUSIVE on \"certificates\"",
+      "blocks": "issue-certificate, revoke-certificate, and all access to \"certificates\"",
+      "why": "Dropping a column via ALTER TABLE takes ACCESS EXCLUSIVE, excluding all concurrent access"
+    },
+    {
+      "statement": "t.dropColumn(\"renewedByCertificateId\");",
+      "lock": "ACCESS EXCLUSIVE on \"certificates\"",
+      "blocks": "issue-certificate, revoke-certificate, and all access to \"certificates\"",
+      "why": "Dropping a column via ALTER TABLE takes ACCESS EXCLUSIVE, excluding all concurrent access"
+    },
+    {
+      "statement": "t.dropColumn(\"renewalError\");",
+      "lock": "ACCESS EXCLUSIVE on \"certificates\"",
+      "blocks": "issue-certificate, revoke-certificate, and all access to \"certificates\"",
+      "why": "Dropping a column via ALTER TABLE takes ACCESS EXCLUSIVE, excluding all concurrent access"
+    },
+    {
+      "statement": "t.dropColumn(\"keyAlgorithm\");",
+      "lock": "ACCESS EXCLUSIVE on \"certificates\"",
+      "blocks": "issue-certificate, revoke-certificate, and all access to \"certificates\"",
+      "why": "Dropping a column via ALTER TABLE takes ACCESS EXCLUSIVE, excluding all concurrent access"
+    },
+    {
+      "statement": "t.dropColumn(\"signatureAlgorithm\");",
+      "lock": "ACCESS EXCLUSIVE on \"certificates\"",
+      "blocks": "issue-certificate, revoke-certificate, and all access to \"certificates\"",
+      "why": "Dropping a column via ALTER TABLE takes ACCESS EXCLUSIVE, excluding all concurrent access"
+    },
+    {
+      "statement": "t.renameColumn(\"renewBeforeDays\", \"autoRenewDays\");",
+      "lock": "ACCESS EXCLUSIVE on \"pki_api_enrollment_configs\"",
+      "blocks": "create-api-config, update-api-config, and all reads/writes on \"pki_api_enrollment_configs\"",
+      "why": "RENAME COLUMN requires ACCESS EXCLUSIVE; even on 10k rows it excludes all concurrent access until the catalog change commits"
+    }
+  ],
+  "breaksRunningApp": [
+    {
+      "writer": "create-api-config",
+      "reason": "After UP, \"autoRenewDays\" is renamed to \"renewBeforeDays\" in \"pki_api_enrollment_configs\"; the INSERT statement lists \"autoRenewDays\" which no longer exists, causing a column-not-found failure"
+    },
+    {
+      "writer": "update-api-config",
+      "reason": "After UP, \"autoRenewDays\" is renamed to \"renewBeforeDays\" in \"pki_api_enrollment_configs\"; the UPDATE statement sets \"autoRenewDays\" which no longer exists, causing a column-not-found failure"
+    }
+  ],
+  "approach": "Deploy new application code that reads and writes \"renewBeforeDays\" before running the migration, or keep both columns during a transition period; add new nullable columns first, backfill if needed, then rename only after all writers are updated; use CREATE INDEX CONCURRENTLY for the three indexes on the 1M-row \"certificates\" table so ongoing writes are not blocked; add self-referential foreign keys as NOT VALID then validate separately to avoid long SHARE ROW EXCLUSIVE locks; avoid running DROP COLUMN or RENAME COLUMN while the old app version is still writing."
+}

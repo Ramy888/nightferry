@@ -1,0 +1,71 @@
+{
+  "unit": "d19-secret-version-redaction",
+  "round": 1,
+  "sha": "ddba7816befd20fa20dbb7e48547037112b10efd",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "risks": [
+    {
+      "statement": "table.uuid(\"parentVersionId\").references(\"id\").inTable(TableName.SecretVersionV2).onDelete(\"SET NULL\");",
+      "lock": "SHARE ROW EXCLUSIVE on secret_versions_v2 (self-referential FK to secret_versions_v2.id)",
+      "blocks": "INSERT/UPDATE/DELETE on secret_versions_v2, i.e. create-secret-version and update-secret-version",
+      "why": "Adding a self-referential foreign key requires a share-row-exclusive catalog lock and validation of existing rows, which conflicts with the app's ROW EXCLUSIVE inserts on the 1,000,000-row table and queues them until the ALTER finishes."
+    },
+    {
+      "statement": "table.index(\"parentVersionId\");",
+      "lock": "SHARE on secret_versions_v2 while the plain B-tree index is built",
+      "blocks": "INSERT/UPDATE/DELETE on secret_versions_v2, i.e. create-secret-version and update-secret-version",
+      "why": "A non-concurrent index build scans all 1,000,000 rows while holding a SHARE lock, so the app's constant inserts into secret_versions_v2 block for the whole build and can time out or fail."
+    },
+    {
+      "statement": "table.boolean(\"isRedacted\").defaultTo(false).notNullable();",
+      "lock": "SHARE ROW EXCLUSIVE on secret_versions_v2 for the ALTER TABLE add-column",
+      "blocks": "INSERT/UPDATE/DELETE on secret_versions_v2",
+      "why": "Adding a NOT NULL column with a constant default is metadata-only in PostgreSQL 11+, but the ALTER still holds a share-row-exclusive lock that conflicts with concurrent inserts; on older versions it rewrites the entire 1,000,000-row table, holding the lock far longer."
+    },
+    {
+      "statement": "table.uuid(\"redactedByUserId\").references(\"id\").inTable(TableName.Users).onDelete(\"SET NULL\");",
+      "lock": "SHARE ROW EXCLUSIVE on secret_versions_v2 and on users",
+      "blocks": "writes to secret_versions_v2 and to users",
+      "why": "Adding a foreign key to users takes share-row-exclusive locks on both tables; even though users has only 20 rows, it briefly blocks writes to users and to secret_versions_v2."
+    },
+    {
+      "statement": "table.dropColumn(\"parentVersionId\");",
+      "lock": "ACCESS EXCLUSIVE on secret_versions_v2",
+      "blocks": "all access to secret_versions_v2, including SELECT and the app's inserts",
+      "why": "Dropping a column requires an access-exclusive lock, which conflicts with every other lock mode, so reads and writes on secret_versions_v2 stop entirely for the down migration."
+    },
+    {
+      "statement": "table.dropColumn(\"isRedacted\");",
+      "lock": "ACCESS EXCLUSIVE on secret_versions_v2",
+      "blocks": "all access to secret_versions_v2",
+      "why": "Dropping a column requires an access-exclusive lock, which conflicts with every other lock mode."
+    },
+    {
+      "statement": "table.dropColumn(\"redactedAt\");",
+      "lock": "ACCESS EXCLUSIVE on secret_versions_v2",
+      "blocks": "all access to secret_versions_v2",
+      "why": "Dropping a column requires an access-exclusive lock, which conflicts with every other lock mode."
+    },
+    {
+      "statement": "table.dropColumn(\"redactedByUserId\");",
+      "lock": "ACCESS EXCLUSIVE on secret_versions_v2",
+      "blocks": "all access to secret_versions_v2",
+      "why": "Dropping a column requires an access-exclusive lock, which conflicts with every other lock mode."
+    }
+  ],
+  "breaksRunningApp": [
+    {
+      "writer": "create-secret-version",
+      "reason": "INSERT into secret_versions_v2 takes ROW EXCLUSIVE on secret_versions_v2, which conflicts with the SHARE ROW EXCLUSIVE / SHARE locks held while adding parentVersionId, its index, isRedacted, and redactedByUserId, and with ACCESS EXCLUSIVE during column drops; the statement blocks for the duration of the migration and can time out or fail."
+    },
+    {
+      "writer": "update-secret-version",
+      "reason": "INSERT into secret_versions_v2 takes ROW EXCLUSIVE on secret_versions_v2, which conflicts with the SHARE ROW EXCLUSIVE / SHARE locks held while adding parentVersionId, its index, isRedacted, and redactedByUserId, and with ACCESS EXCLUSIVE during column drops; the statement blocks for the duration of the migration and can time out or fail."
+    },
+    {
+      "writer": "update-secret",
+      "reason": "UPDATE secrets_v2 does not touch secret_versions_v2, so it is not directly blocked by the migration's locks on secret_versions_v2; it keeps running unless it depends on the new columns, which it does not."
+    }
+  ],
+  "approach": "Run the change online instead of as one blocking ALTER TABLE: add nullable columns without defaults one at a time (metadata-only), backfill isRedacted=false in small batches, then add NOT NULL via VALIDATE CONSTRAINT, create the parentVersionId index with CREATE INDEX CONCURRENTLY, and add foreign keys as NOT VALID then validate them separately. Avoid DEFAULT NOT NULL column adds, plain CREATE INDEX, ADD COLUMN ... REFERENCES, and DROP COLUMN while the app is writing; drop columns only in a maintenance window or mark them unused first."
+}

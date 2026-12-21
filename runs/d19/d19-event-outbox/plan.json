@@ -1,0 +1,47 @@
+{
+  "unit": "d19-event-outbox",
+  "round": 1,
+  "sha": "ddba7816befd20fa20dbb7e48547037112b10efd",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "risks": [
+    {
+      "statement": "await knex(TableName.EventOutbox)\n      .whereNull(\"eventId\")\n      .update({ eventId: knex.raw(\"gen_random_uuid()\") });",
+      "lock": "ROW EXCLUSIVE on \"event_outbox\" plus exclusive row locks on every row where \"eventId\" IS NULL; because the migration runs as one transaction these locks are held until up() commits.",
+      "blocks": "claim and settle on the same rows (their FOR UPDATE SKIP LOCKED skips locked rows instead of waiting). Plain inserts are not blocked by lock mode, but any writer touching a backfilled row contends until the migration commits.",
+      "why": "A single UPDATE scans and rewrites all still-null rows on a 1,000,000-row table, so its row locks and table lock persist for the whole migration transaction."
+    },
+    {
+      "statement": "await knex.schema.alterTable(TableName.EventOutbox, (t) => {\n      t.uuid(\"eventId\").notNullable().defaultTo(knex.raw(\"gen_random_uuid()\")).alter();\n    });",
+      "lock": "ACCESS EXCLUSIVE on \"event_outbox\" (ALTER TABLE ... SET NOT NULL / DEFAULT), held until up() commits.",
+      "blocks": "insert, claim, and settle all queue behind it once the ALTER is granted; the ALTER itself waits for any in-flight app statements to release their ROW EXCLUSIVE locks.",
+      "why": "Making a column NOT NULL with a default is an ALTER TABLE that needs ACCESS EXCLUSIVE, which conflicts with every lock the app's writers take."
+    },
+    {
+      "statement": "await knex.schema.raw(`DROP INDEX IF EXISTS \"${IDEMPOTENCY_INDEX}\"`);",
+      "lock": "ACCESS EXCLUSIVE on \"event_outbox\", held until up() commits.",
+      "blocks": "insert, claim, and settle are blocked from starting while the drop waits for/applyes its lock and until up() commits.",
+      "why": "DROP INDEX requires ACCESS EXCLUSIVE, which conflicts with all app writer locks, and it removes an index the app's ON CONFLICT path may depend on."
+    },
+    {
+      "statement": "t.dropColumn(\"idempotencyKey\")",
+      "lock": "The ALTER TABLE DROP COLUMN takes ACCESS EXCLUSIVE on \"event_outbox\", held until up() commits.",
+      "blocks": "insert, claim, and settle are all blocked for the remainder of the migration transaction; statements referencing the dropped column would also fail after commit.",
+      "why": "DROP COLUMN takes ACCESS EXCLUSIVE and is the last strong lock in the same transaction, extending the window in which no app statement can touch \"event_outbox\"."
+    }
+  ],
+  "breaksRunningApp": [
+    {
+      "writer": "insert",
+      "reason": "While the migration holds ACCESS EXCLUSIVE (from the ALTER COLUMN SET NOT NULL/DEFAULT through DROP INDEX/DROP COLUMN) INSERT cannot acquire ROW EXCLUSIVE and blocks until up() commits."
+    },
+    {
+      "writer": "claim",
+      "reason": "Blocked while any ACCESS EXCLUSIVE lock is held (ALTER / DROP INDEX / DROP COLUMN); before that, its FOR UPDATE SKIP LOCKED conflicts with row locks held by the eventId backfill on rows where eventId IS NULL, so those rows are skipped."
+    },
+    {
+      "writer": "settle",
+      "reason": "Blocked while any ACCESS EXCLUSIVE lock is held (ALTER / DROP INDEX / DROP COLUMN); its inner FOR UPDATE SKIP LOCKED also skips rows locked by the backfill UPDATE."
+    }
+  ],
+  "approach": "Avoid one long exclusive transaction. Backfill NULL eventId values in small batched UPDATEs (each its own transaction, LIMITed, SKIP LOCKED) so row locks are released quickly; add eventId nullable with a default first. Create the supporting unique index on (consumer, eventId) CONCURRENTLY before dropping anything. Only at the end set eventId NOT NULL with a default (brief ACCESS EXCLUSIVE), then drop idempotencyKey and its index in separate short exclusive windows, ideally after deploys have stopped referencing the column."
+}

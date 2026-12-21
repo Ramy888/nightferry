@@ -1,0 +1,30 @@
+{
+  "unit": "d20-certificate-expiry-index",
+  "round": 1,
+  "sha": "6f7b54d3dc4368d8fe0f204741fef9d05de94138",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "verdict": "send_back",
+  "sentBack": true,
+  "findings": [
+    {
+      "file": "target/certificate-expiry-index/migrations/20260316124623_certificate-cleanup.ts",
+      "quote": "export const config = { transaction: false };",
+      "problem": "The README states `SET LOCAL lock_timeout` protects the projects lock within `knex.transaction`, but `SET LOCAL` only lasts for the current transaction; the concurrent index build itself runs on a separately acquired raw connection with no lock timeout, so an uninterruptible long build is not covered by the 200 ms limit the comment promises.",
+      "change": "Either document that the 200 ms limit applies only to the settings-table transaction, or apply a lock timeout to the raw connection used by ensureIndex so the concurrent build also backs off instead of waiting the full BUILD_WAIT_MS."
+    },
+    {
+      "file": "target/certificate-expiry-index/migrations/20260316124623_certificate-cleanup.ts",
+      "quote": "await knex.raw(`DROP INDEX CONCURRENTLY IF EXISTS \"${INDEX}\"`);",
+      "problem": "The `down` migration drops the index outside any transaction only if the runner honors `config.transaction: false`; if the runner still wraps `down` in a transaction, `DROP INDEX CONCURRENTLY` is forbidden inside a transaction block and the rollback fails, so the migration's behavior depends on runner semantics that are not visible here.",
+      "change": "Make `down` explicitly run the concurrent index drop outside any transaction (for example by acquiring and releasing a raw client as `up` does), so it cannot be accidentally executed inside a transaction block."
+    }
+  ],
+  "dropped": [
+    {
+      "file": "test/target/certificate-expiry-index.test.ts",
+      "quote": "for (const { name, sql, params } of oldWriters) {\n            expect((await writer.query(sql, params?.(1))).rowCount, name).toBe(1);",
+      "problem": "The test uses `oldWriters` (the pre-change SQL) to prove the release can write during the build, but provides no equivalent check using the writers that ship with the new release, so it does not demonstrate that the actual next release's writes proceed while the index builds.",
+      "change": "Add a write check using the current release's writers (the statements in writers.ts) alongside the oldWriters check."
+    }
+  ]
+}

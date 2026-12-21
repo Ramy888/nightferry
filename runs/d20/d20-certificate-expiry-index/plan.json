@@ -1,0 +1,67 @@
+{
+  "unit": "d20-certificate-expiry-index",
+  "round": 1,
+  "sha": "07cd1445574dc2801fd2b6044ad0aed12f2a70ec",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "risks": [
+    {
+      "statement": "await knex.schema.createTable(TableName.CertificateCleanupConfig, (tb) => {\n      tb.uuid(\"id\", { primaryKey: true }).defaultTo(knex.fn.uuid());\n      tb.string(\"projectId\").notNullable().unique();\n      tb.foreign(\"projectId\").references(\"id\").inTable(TableName.Project).onDelete(\"CASCADE\");\n      tb.boolean(\"isEnabled\").notNullable().defaultTo(false);\n      tb.integer(\"postExpiryRetentionDays\").notNullable().defaultTo(3);\n      tb.boolean(\"skipCertsWithActiveSyncs\").notNullable().defaultTo(true);\n      tb.string(\"lastRunStatus\");\n      tb.datetime(\"lastRunAt\");\n      tb.integer(\"lastRunCertsDeleted\").notNullable().defaultTo(0);\n      tb.text(\"lastRunMessage\");\n      tb.timestamps(true, true, true);\n    });",
+      "lock": "ACCESS EXCLUSIVE on the brand-new certificate_cleanup_config table during creation; briefly SHARE ROW EXCLUSIVE on projects to register the foreign key",
+      "blocks": "Nothing on certificates; the foreign-key registration briefly blocks writes and schema changes on projects (20 rows)",
+      "why": "CREATE TABLE holds ACCESS EXCLUSIVE only on the new table, which no app statement touches. Adding the FK to projects takes a short SHARE ROW EXCLUSIVE lock on projects to validate the reference; projects is tiny so this is momentary."
+    },
+    {
+      "statement": "await createOnUpdateTrigger(knex, TableName.CertificateCleanupConfig);",
+      "lock": "Brief exclusive lock on the new certificate_cleanup_config table",
+      "blocks": "No app statement; the table is unused by the running app",
+      "why": "Creating a trigger on a brand-new, unused table takes only a moment and cannot conflict with import-certificate or revoke-certificate."
+    },
+    {
+      "statement": "const indexExists = await knex.raw(`SELECT 1 FROM pg_indexes WHERE tablename = ? AND indexname = ?`, [\n    TableName.Certificate,\n    \"idx_certificates_not_after\"\n  ]);",
+      "lock": "ACCESS SHARE on catalog tables; no meaningful lock on certificates",
+      "blocks": "Nothing meaningful on live app traffic",
+      "why": "A catalog query to check whether the index already exists; it does not lock certificates in a way that blocks writers."
+    },
+    {
+      "statement": "await knex.schema.alterTable(TableName.Certificate, (tb) => {\n      tb.index([\"notAfter\"], \"idx_certificates_not_after\");\n    });",
+      "lock": "SHARE lock on certificates (regular, non-concurrent CREATE INDEX); this conflicts with the ROW EXCLUSIVE lock taken by INSERT/UPDATE/DELETE",
+      "blocks": "import-certificate (INSERT) and revoke-certificate (UPDATE) on certificates for the entire index build",
+      "why": "A normal CREATE INDEX scans all 1,000,000 rows before completing. While it runs it holds SHARE on certificates, which blocks the app's INSERT and UPDATE statements until the build finishes (seconds to minutes depending on hardware). If the app enforces statement_lock_timeout, those writers fail rather than wait."
+    },
+    {
+      "statement": "await dropOnUpdateTrigger(knex, TableName.CertificateCleanupConfig);",
+      "lock": "Brief trigger-removal lock on certificate_cleanup_config",
+      "blocks": "No app statement",
+      "why": "Dropping a trigger on the migration's own new, unused table."
+    },
+    {
+      "statement": "await knex.schema.dropTableIfExists(TableName.CertificateCleanupConfig);",
+      "lock": "ACCESS EXCLUSIVE on certificate_cleanup_config",
+      "blocks": "No app statement; the app never touches this table",
+      "why": "DROP TABLE needs ACCESS EXCLUSIVE but only on the migration's own new table."
+    },
+    {
+      "statement": "const indexExists = await knex.raw(`SELECT 1 FROM pg_indexes WHERE tablename = ? AND indexname = ?`, [\n      TableName.Certificate,\n      \"idx_certificates_not_after\"\n    ]);",
+      "lock": "ACCESS SHARE on catalog tables; no meaningful lock on certificates",
+      "blocks": "Nothing meaningful on live app traffic",
+      "why": "A catalog query to check whether the index still exists before dropping it."
+    },
+    {
+      "statement": "await knex.schema.alterTable(TableName.Certificate, (tb) => {\n        tb.dropIndex([\"notAfter\"], \"idx_certificates_not_after\");\n      });",
+      "lock": "Exclusive/index-drop lock on certificates; metadata removal only, no full table scan",
+      "blocks": "Briefly blocks import-certificate and revoke-certificate while the index metadata is removed",
+      "why": "Dropping the index is fast but takes a lock that conflicts with concurrent writes; it is held only for the short drop operation, not for a full table scan."
+    }
+  ],
+  "breaksRunningApp": [
+    {
+      "writer": "import-certificate",
+      "reason": "While the up migration builds idx_certificates_not_after on certificates with a regular (non-concurrent) CREATE INDEX, it holds a SHARE lock on certificates, which conflicts with the INSERT's ROW EXCLUSIVE lock; the statement blocks for the duration of the 1M-row index build and can fail if the app's lock statement timeout is exceeded."
+    },
+    {
+      "writer": "revoke-certificate",
+      "reason": "While the up migration builds idx_certificates_not_after on certificates with a regular (non-concurrent) CREATE INDEX, it holds a SHARE lock on certificates, which conflicts with the UPDATE's ROW EXCLUSIVE lock; the statement blocks for the duration of the 1M-row index build and can fail if the app's lock statement timeout is exceeded."
+    }
+  ],
+  "approach": "Replace the blocking knex tb.index() call with CREATE INDEX CONCURRENTLY on certificates so the not_after index is built without taking a SHARE lock that blocks INSERT/UPDATE, run the small certificate_cleanup_config table creation separately, and avoid holding exclusive locks on the hot certificates table for the full scan; in down, drop the index concurrently or accept only a brief metadata-only lock."
+}

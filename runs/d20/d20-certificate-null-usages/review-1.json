@@ -1,0 +1,35 @@
+{
+  "unit": "d20-certificate-null-usages",
+  "round": 1,
+  "sha": "2cf3a34093291db89b769ee9cfa36fdb91c74c45",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "verdict": "send_back",
+  "sentBack": false,
+  "findings": [],
+  "dropped": [
+    {
+      "file": "target/certificate-null-usages/migrations/20260831165247_certificates-remove-null-extended-key-usages.ts",
+      "quote": "async function removeNullsWithRetries(knex: Knex, first: string, last: string): Promise<void> {\n  for (let attempt = 1; ; attempt += 1) {\n    try {\n      await removeNulls(knex, first, last);\n      return;\n    } catch (error) {\n      const code = errorCode(error);\n      const retryable = code === LOCK_NOT_AVAILABLE || code === DEADLOCK_DETECTED;\n      if (!retryable || attempt >= MAX_ATTEMPTS) throw error;\n      await defaultSleep(BATCH_SLEEP_MS);\n    }\n  }\n}",
+      "problem": "A 55P03 lock-timeout aborts only the failing statement, but Knex rolls back the whole batch transaction on the throw, so every retry re-runs the entire UPDATE from first to last. Rows earlier in the range that were already changed or are clean are locked and updated again each attempt, which both lengthens the lock hold on unrelated certificates and can re-block the app on rows the batch already changed; the 100 ms lock_timeout applies per statement, so each retry can wait up to 100 ms and 60 attempts can stretch one batch to minutes, contradicting the README promise that a batch gives up well before a write suffers.",
+      "change": "Retry at the statement level inside a single transaction (re-execute only the UPDATE after a lock timeout or deadlock, saving already-processed ids), or keep the transactional retry but cap total per-batch wall-clock time and document that retries re-lock the whole range; the current unbounded per-statement waiting can hold or wait on locks far longer than the measured 223 ms bound."
+    },
+    {
+      "file": "target/certificate-null-usages/migrations/20260831165247_certificates-remove-null-extended-key-usages.ts",
+      "quote": "await removeNullsWithRetries(knex, ids[0]!, last);\n    await defaultSleep(BATCH_SLEEP_MS);\n    ids = await nextIds(knex, last);",
+      "problem": "The inter-batch sleep runs unconditionally after every batch, including the final empty one, so the migration always pays a 50 ms sleep after the last real batch before the loop exits; more importantly the README states a blank-element batch commits and releases its locks immediately, but an aborted-and-retried batch only releases locks when the whole transaction finally rolls back or commits, so individual rows inside a retried batch stay locked across attempts.",
+      "change": "Skip the trailing sleep when the returned page is empty, and make clear in the README/comment that locks within a retried batch are held for the whole batch (roll back or commit), not released per row."
+    },
+    {
+      "file": "target/certificate-null-usages/migrations/20260831165247_certificates-remove-null-extended-key-usages.ts",
+      "quote": "// Every batch commits on its own, which the transaction Knex puts around a migration would prevent.\nexport const config = { transaction: false };",
+      "problem": "The comment states Knex wraps a migration in a transaction and config.transaction = false disables it, but this migration explicitly opens its own knex.transaction inside each batch; with config.transaction = false those inner transactions are real, so the comment misrepresents what prevents single-transaction behaviour and implies the batches commit without a transaction wrapper when they use one.",
+      "change": "Correct the comment to say Knex would otherwise wrap the whole migration in one transaction, so config.transaction = false is needed to allow each batch's explicit knex.transaction to commit independently."
+    },
+    {
+      "file": "test/target/certificate-null-usages.test.ts",
+      "quote": "import type { Client } from \"pg\";\nimport { afterAll, beforeAll, beforeEach, describe, expect, it } from \"vitest\";\nimport { certificateNullUsages } from \"../../target/certificate-null-usages/target.ts\";\nimport { migrateTo } from \"../../target/migrate.ts\";\nimport { idOf } from \"../../target/seeding.ts\";\nimport { waitUntil } from \"../rehearsal/support.ts\";\nimport { IMPORTED_COLUMNS, insert, revoke, updateByFilter } from \"./certificate-queries.ts\";\nimport { sliceChecks } from \"./slice-contract.ts\";\nimport { dropTargetDatabase, freshDatabase, PREFIX, withClient } from \"./support.ts\";",
+      "problem": "No test was deleted or weakened; the original describe block is intact and a new while-the-app-writes describe block is added, but four of the new tests import helpers from target modules (migrateTo, idOf, waitUntil, dropTargetDatabase/freshDatabase/PREFIX/withClient) that the diff does not show being created or changed, so the test file depends on out-of-scope support code that may not exist or behave as assumed.",
+      "change": "Verify that migrateTo, idOf, waitUntil, dropTargetDatabase, freshDatabase, PREFIX, and withClient exist with the signatures used, or add them to the change; otherwise the new tests cannot run as written."
+    }
+  ]
+}

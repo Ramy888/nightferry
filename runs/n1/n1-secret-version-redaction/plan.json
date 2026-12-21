@@ -1,0 +1,107 @@
+{
+  "unit": "n1-secret-version-redaction",
+  "round": 1,
+  "sha": "288a245a1968f9de2ed5ba32fbfebd20970bad79",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "risks": [
+    {
+      "statement": "const hasIsRedactedColumn = await knex.schema.hasColumn(TableName.SecretVersionV2, \"isRedacted\");",
+      "lock": "ACCESS SHARE on secret_versions_v2",
+      "blocks": "nothing meaningful; held only for the instant of the information_schema query",
+      "why": "hasColumn issues a read-only catalog query; ACCESS SHARE does not block INSERT/UPDATE/DELETE."
+    },
+    {
+      "statement": "const hasRedactedAtColumn = await knex.schema.hasColumn(TableName.SecretVersionV2, \"redactedAt\");",
+      "lock": "ACCESS SHARE on secret_versions_v2",
+      "blocks": "nothing meaningful; held only for the instant of the information_schema query",
+      "why": "Same as above."
+    },
+    {
+      "statement": "const hasRedactedByUserColumn = await knex.schema.hasColumn(TableName.SecretVersionV2, \"redactedByUserId\");",
+      "lock": "ACCESS SHARE on secret_versions_v2",
+      "blocks": "nothing meaningful; held only for the instant of the information_schema query",
+      "why": "Same as above."
+    },
+    {
+      "statement": "const hasParentVersionIdColumn = await knex.schema.hasColumn(TableName.SecretVersionV2, \"parentVersionId\");",
+      "lock": "ACCESS SHARE on secret_versions_v2",
+      "blocks": "nothing meaningful; held only for the instant of the information_schema query",
+      "why": "Same as above."
+    },
+    {
+      "statement": "await knex.schema.alterTable(TableName.SecretVersionV2, (table) => {",
+      "lock": "ACCESS EXCLUSIVE on secret_versions_v2 for the entire duration of the ALTER TABLE",
+      "blocks": "All access to secret_versions_v2, including INSERTs from create-secret-version and update-secret-version, and any SELECTs",
+      "why": "ALTER TABLE in Postgres acquires ACCESS EXCLUSIVE and holds it until the command completes. The block adds a self-referential FK on parentVersionId (requires scanning the 1,000,000-row table to validate existing rows), adds a NOT NULL column with default, adds two more nullable columns, and builds a B-tree index on parentVersionId — the lock is held for all of it combined."
+    },
+    {
+      "statement": "table.uuid(\"parentVersionId\").references(\"id\").inTable(TableName.SecretVersionV2).onDelete(\"SET NULL\");",
+      "lock": "SHARE ROW EXCLUSIVE on secret_versions_v2 (referenced table) during FK validation",
+      "blocks": "Concurrent writes to secret_versions_v2 during FK check",
+      "why": "Validating a new foreign key requires scanning the referenced table; even though it is self-referential and occurs inside the ALTER TABLE under ACCESS EXCLUSIVE, it extends the time the lock is held."
+    },
+    {
+      "statement": "table.index(\"parentVersionId\");",
+      "lock": "SHARE on secret_versions_v2 if compiled as a separate CREATE INDEX, or part of the ACCESS EXCLUSIVE if folded into ALTER TABLE",
+      "blocks": "INSERT/UPDATE/DELETE on secret_versions_v2 during index build; all access if folded into ALTER TABLE",
+      "why": "Building a non-concurrent B-tree index on 1,000,000 rows takes time; any lock taken is held for the duration of the build."
+    },
+    {
+      "statement": "table.uuid(\"redactedByUserId\").references(\"id\").inTable(TableName.Users).onDelete(\"SET NULL\");",
+      "lock": "SHARE ROW EXCLUSIVE on users during FK validation",
+      "blocks": "Writes to users during FK check",
+      "why": "Validating the FK against users takes a lock on users, but users has only 20 rows so the impact is negligible."
+    },
+    {
+      "statement": "await knex.schema.alterTable(TableName.SecretVersionV2, (table) => {",
+      "lock": "ACCESS EXCLUSIVE on secret_versions_v2 (down migration)",
+      "blocks": "All access to secret_versions_v2, including INSERTs from create-secret-version and update-secret-version",
+      "why": "The down migration's ALTER TABLE drops columns and an index; DROP COLUMN and DROP INDEX hold ACCESS EXCLUSIVE for the whole command duration."
+    },
+    {
+      "statement": "table.dropIndex(\"parentVersionId\");",
+      "lock": "Part of ACCESS EXCLUSIVE on secret_versions_v2",
+      "blocks": "All access to secret_versions_v2",
+      "why": "DROP INDEX inside ALTER TABLE holds ACCESS EXCLUSIVE until the command completes."
+    },
+    {
+      "statement": "table.dropColumn(\"parentVersionId\");",
+      "lock": "Part of ACCESS EXCLUSIVE on secret_versions_v2",
+      "blocks": "All access to secret_versions_v2",
+      "why": "DROP COLUMN inside ALTER TABLE holds ACCESS EXCLUSIVE until the command completes."
+    },
+    {
+      "statement": "table.dropColumn(\"isRedacted\");",
+      "lock": "Part of ACCESS EXCLUSIVE on secret_versions_v2",
+      "blocks": "All access to secret_versions_v2",
+      "why": "Same as above."
+    },
+    {
+      "statement": "table.dropColumn(\"redactedAt\");",
+      "lock": "Part of ACCESS EXCLUSIVE on secret_versions_v2",
+      "blocks": "All access to secret_versions_v2",
+      "why": "Same as above."
+    },
+    {
+      "statement": "table.dropColumn(\"redactedByUserId\");",
+      "lock": "Part of ACCESS EXCLUSIVE on secret_versions_v2",
+      "blocks": "All access to secret_versions_v2",
+      "why": "Same as above."
+    }
+  ],
+  "breaksRunningApp": [
+    {
+      "writer": "create-secret-version",
+      "reason": "INSERT into \"secret_versions_v2\" is blocked by the ACCESS EXCLUSIVE lock held by the ALTER TABLE during the migration (both up and down); the statement waits and can pile up, increasing connection pressure and latency."
+    },
+    {
+      "writer": "update-secret-version",
+      "reason": "INSERT into \"secret_versions_v2\" is blocked by the ACCESS EXCLUSIVE lock held by the ALTER TABLE during the migration (both up and down); same as create-secret-version."
+    },
+    {
+      "writer": "update-secret",
+      "reason": "UPDATE on \"secrets_v2\" is not directly blocked by the lock on \"secret_versions_v2\" since it targets a different table, and no schema change to \"secrets_v2\" is made by this migration, so it continues normally both during and after the migration."
+    }
+  ],
+  "approach": "Do not bundle all column additions into one knex.schema.alterTable call. Instead, run the migration in online-safe steps: add each nullable column with its own brief ALTER TABLE (no table rewrite needed in PG 11+), backfill isRedacted in batched UPDATEs, then set it NOT NULL with a fast metadata-only ALTER, add FK constraints with NOT VALID and validate separately, and create the parentVersionId index with CREATE INDEX CONCURRENTLY so writers are not blocked. This keeps ACCESS EXCLUSIVE locks to short, isolated windows rather than one long blocking operation on a 1,000,000-row table."
+}

@@ -1,0 +1,907 @@
+{
+  "unit": "d20-user-email-case",
+  "round": 1,
+  "sha": "07cd1445574dc2801fd2b6044ad0aed12f2a70ec",
+  "judged": {
+    "target": "user-email-case",
+    "sha": "07cd1445574dc2801fd2b6044ad0aed12f2a70ec",
+    "rows": 100000,
+    "verdict": "hurts",
+    "reasons": [
+      "verify-email failed 3 times with 40P01 (deadlock detected) while the migration ran",
+      "login failed 3 times with 40P01 (deadlock detected) while the migration ran",
+      "sign-up was blocked for 1003 ms (median of 3 runs), over the bound of 250 ms; writes waited on users (ShareLock)"
+    ],
+    "blockedMs": 1003.2123749999992,
+    "boundMs": 250,
+    "runs": [
+      {
+        "durationMs": 1390.1799999999998,
+        "baselineMaxMs": 10.792957999999999,
+        "longestBlockedWriteMs": 1003.0807500000001,
+        "writers": {
+          "sign-up": {
+            "attempts": 61,
+            "successes": 61,
+            "errors": {},
+            "maxMs": 979.5525419999999,
+            "p50Ms": 0.5642080000002352,
+            "p99Ms": 979.5525419999999
+          },
+          "verify-email": {
+            "attempts": 11,
+            "successes": 10,
+            "errors": {
+              "40P01": 1
+            },
+            "maxMs": 1000.610416,
+            "p50Ms": 0.7439170000002377,
+            "p99Ms": 1000.610416
+          },
+          "login": {
+            "attempts": 11,
+            "successes": 10,
+            "errors": {
+              "40P01": 1
+            },
+            "maxMs": 1003.0807500000001,
+            "p50Ms": 0.6483339999999771,
+            "p99Ms": 1003.0807500000001
+          }
+        },
+        "locks": {
+          "users": {
+            "mode": "ShareLock",
+            "maxWaitMs": 976.699
+          }
+        },
+        "rewrittenTables": [],
+        "writerErrors": {
+          "verify-email": {
+            "40P01": 1
+          },
+          "login": {
+            "40P01": 1
+          }
+        },
+        "overlap": {
+          "old:sign-up": {
+            "attempts": 421,
+            "successes": 421,
+            "errors": {},
+            "maxMs": 4.017792000000554,
+            "p50Ms": 1.0002919999997175,
+            "p99Ms": 1.8142500000003565
+          },
+          "old:verify-email": {
+            "attempts": 421,
+            "successes": 421,
+            "errors": {},
+            "maxMs": 3.8132919999998194,
+            "p50Ms": 0.9398330000003625,
+            "p99Ms": 1.6731669999999212
+          },
+          "old:login": {
+            "attempts": 421,
+            "successes": 421,
+            "errors": {},
+            "maxMs": 3.9055420000004233,
+            "p50Ms": 0.9526249999998981,
+            "p99Ms": 1.827874999999949
+          },
+          "new:sign-up": {
+            "attempts": 421,
+            "successes": 421,
+            "errors": {},
+            "maxMs": 3.8613750000004075,
+            "p50Ms": 0.9894580000000133,
+            "p99Ms": 1.8171250000004875
+          },
+          "new:verify-email": {
+            "attempts": 421,
+            "successes": 421,
+            "errors": {},
+            "maxMs": 4.048166999999921,
+            "p50Ms": 0.9540409999999611,
+            "p99Ms": 1.9642080000003261
+          },
+          "new:login": {
+            "attempts": 421,
+            "successes": 421,
+            "errors": {},
+            "maxMs": 3.6873339999992822,
+            "p50Ms": 0.9629580000000715,
+            "p99Ms": 1.9502919999995356
+          }
+        },
+        "agree": [
+          {
+            "name": "users has no invalid index",
+            "count": 0
+          },
+          {
+            "name": "the first 1,000 rows seeded into users are still there",
+            "count": 0
+          },
+          {
+            "name": "every user from before the migration has a lower-case email",
+            "count": 0
+          },
+          {
+            "name": "every user from before the migration has a lower-case username, unless another user has it in another case",
+            "count": 0
+          },
+          {
+            "name": "the first 1,000 seeded users kept their email and username, apart from the case the migration changes",
+            "count": 0
+          }
+        ],
+        "lostWrites": [],
+        "rows": {
+          "users": 101176
+        },
+        "schema": {
+          "users": {
+            "oid": 342653,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              },
+              "email": {
+                "number": 2,
+                "type": "character varying(255)",
+                "nullable": true,
+                "default": null
+              },
+              "authMethods": {
+                "number": 3,
+                "type": "text[]",
+                "nullable": true,
+                "default": null
+              },
+              "superAdmin": {
+                "number": 4,
+                "type": "boolean",
+                "nullable": true,
+                "default": "false"
+              },
+              "firstName": {
+                "number": 5,
+                "type": "character varying(255)",
+                "nullable": true,
+                "default": null
+              },
+              "lastName": {
+                "number": 6,
+                "type": "character varying(255)",
+                "nullable": true,
+                "default": null
+              },
+              "isAccepted": {
+                "number": 7,
+                "type": "boolean",
+                "nullable": true,
+                "default": "false"
+              },
+              "isMfaEnabled": {
+                "number": 8,
+                "type": "boolean",
+                "nullable": true,
+                "default": "false"
+              },
+              "mfaMethods": {
+                "number": 9,
+                "type": "text[]",
+                "nullable": true,
+                "default": null
+              },
+              "devices": {
+                "number": 10,
+                "type": "jsonb",
+                "nullable": true,
+                "default": null
+              },
+              "createdAt": {
+                "number": 11,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "updatedAt": {
+                "number": 12,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "isGhost": {
+                "number": 13,
+                "type": "boolean",
+                "nullable": false,
+                "default": "false"
+              },
+              "username": {
+                "number": 14,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "isEmailVerified": {
+                "number": 15,
+                "type": "boolean",
+                "nullable": true,
+                "default": "false"
+              },
+              "consecutiveFailedMfaAttempts": {
+                "number": 16,
+                "type": "integer",
+                "nullable": true,
+                "default": "0"
+              },
+              "isLocked": {
+                "number": 17,
+                "type": "boolean",
+                "nullable": true,
+                "default": "false"
+              },
+              "temporaryLockDateEnd": {
+                "number": 18,
+                "type": "timestamp with time zone",
+                "nullable": true,
+                "default": null
+              },
+              "consecutiveFailedPasswordAttempts": {
+                "number": 19,
+                "type": "integer",
+                "nullable": true,
+                "default": "0"
+              },
+              "selectedMfaMethod": {
+                "number": 20,
+                "type": "character varying(255)",
+                "nullable": true,
+                "default": null
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              },
+              {
+                "definition": "btree (username)",
+                "unique": true,
+                "valid": true
+              },
+              {
+                "definition": "btree (lower((username)::text))",
+                "unique": false,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              },
+              {
+                "kind": "unique constraint",
+                "definition": "UNIQUE (username)",
+                "validated": true
+              }
+            ],
+            "triggers": [
+              {
+                "definition": "BEFORE UPDATE ON public.users FOR EACH ROW EXECUTE FUNCTION on_update_timestamp()",
+                "enabled": true
+              }
+            ]
+          }
+        },
+        "outcome": {
+          "status": "completed"
+        },
+        "inserted": {
+          "users": 903
+        }
+      },
+      {
+        "durationMs": 1342.4685420000005,
+        "baselineMaxMs": 2.0797089999996388,
+        "longestBlockedWriteMs": 1003.2123749999992,
+        "writers": {
+          "sign-up": {
+            "attempts": 62,
+            "successes": 62,
+            "errors": {},
+            "maxMs": 954.5703749999993,
+            "p50Ms": 0.4881249999998545,
+            "p99Ms": 954.5703749999993
+          },
+          "verify-email": {
+            "attempts": 10,
+            "successes": 9,
+            "errors": {
+              "40P01": 1
+            },
+            "maxMs": 1003.2123749999992,
+            "p50Ms": 0.4913329999999405,
+            "p99Ms": 1003.2123749999992
+          },
+          "login": {
+            "attempts": 10,
+            "successes": 9,
+            "errors": {
+              "40P01": 1
+            },
+            "maxMs": 1002.6759170000005,
+            "p50Ms": 0.5215420000004087,
+            "p99Ms": 1002.6759170000005
+          }
+        },
+        "locks": {
+          "users": {
+            "mode": "ShareLock",
+            "maxWaitMs": 944.612
+          }
+        },
+        "rewrittenTables": [],
+        "writerErrors": {
+          "verify-email": {
+            "40P01": 1
+          },
+          "login": {
+            "40P01": 1
+          }
+        },
+        "overlap": {
+          "old:sign-up": {
+            "attempts": 423,
+            "successes": 423,
+            "errors": {},
+            "maxMs": 6.5619170000009035,
+            "p50Ms": 0.9791670000013255,
+            "p99Ms": 1.6285420000003796
+          },
+          "old:verify-email": {
+            "attempts": 423,
+            "successes": 423,
+            "errors": {},
+            "maxMs": 6.737708000000566,
+            "p50Ms": 0.9357080000008864,
+            "p99Ms": 1.4810000000015862
+          },
+          "old:login": {
+            "attempts": 423,
+            "successes": 423,
+            "errors": {},
+            "maxMs": 6.535249999998996,
+            "p50Ms": 0.9234580000011192,
+            "p99Ms": 1.601582999999664
+          },
+          "new:sign-up": {
+            "attempts": 423,
+            "successes": 423,
+            "errors": {},
+            "maxMs": 6.8301659999997355,
+            "p50Ms": 0.971916999998939,
+            "p99Ms": 1.6875
+          },
+          "new:verify-email": {
+            "attempts": 423,
+            "successes": 423,
+            "errors": {},
+            "maxMs": 6.603166000000783,
+            "p50Ms": 0.9291669999984151,
+            "p99Ms": 1.7761249999985012
+          },
+          "new:login": {
+            "attempts": 423,
+            "successes": 423,
+            "errors": {},
+            "maxMs": 6.4713750000009895,
+            "p50Ms": 0.925374999998894,
+            "p99Ms": 1.4849169999997684
+          }
+        },
+        "agree": [
+          {
+            "name": "users has no invalid index",
+            "count": 0
+          },
+          {
+            "name": "the first 1,000 rows seeded into users are still there",
+            "count": 0
+          },
+          {
+            "name": "every user from before the migration has a lower-case email",
+            "count": 0
+          },
+          {
+            "name": "every user from before the migration has a lower-case username, unless another user has it in another case",
+            "count": 0
+          },
+          {
+            "name": "the first 1,000 seeded users kept their email and username, apart from the case the migration changes",
+            "count": 0
+          }
+        ],
+        "lostWrites": [],
+        "rows": {
+          "users": 101194
+        },
+        "schema": {
+          "users": {
+            "oid": 342653,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              },
+              "email": {
+                "number": 2,
+                "type": "character varying(255)",
+                "nullable": true,
+                "default": null
+              },
+              "authMethods": {
+                "number": 3,
+                "type": "text[]",
+                "nullable": true,
+                "default": null
+              },
+              "superAdmin": {
+                "number": 4,
+                "type": "boolean",
+                "nullable": true,
+                "default": "false"
+              },
+              "firstName": {
+                "number": 5,
+                "type": "character varying(255)",
+                "nullable": true,
+                "default": null
+              },
+              "lastName": {
+                "number": 6,
+                "type": "character varying(255)",
+                "nullable": true,
+                "default": null
+              },
+              "isAccepted": {
+                "number": 7,
+                "type": "boolean",
+                "nullable": true,
+                "default": "false"
+              },
+              "isMfaEnabled": {
+                "number": 8,
+                "type": "boolean",
+                "nullable": true,
+                "default": "false"
+              },
+              "mfaMethods": {
+                "number": 9,
+                "type": "text[]",
+                "nullable": true,
+                "default": null
+              },
+              "devices": {
+                "number": 10,
+                "type": "jsonb",
+                "nullable": true,
+                "default": null
+              },
+              "createdAt": {
+                "number": 11,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "updatedAt": {
+                "number": 12,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "isGhost": {
+                "number": 13,
+                "type": "boolean",
+                "nullable": false,
+                "default": "false"
+              },
+              "username": {
+                "number": 14,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "isEmailVerified": {
+                "number": 15,
+                "type": "boolean",
+                "nullable": true,
+                "default": "false"
+              },
+              "consecutiveFailedMfaAttempts": {
+                "number": 16,
+                "type": "integer",
+                "nullable": true,
+                "default": "0"
+              },
+              "isLocked": {
+                "number": 17,
+                "type": "boolean",
+                "nullable": true,
+                "default": "false"
+              },
+              "temporaryLockDateEnd": {
+                "number": 18,
+                "type": "timestamp with time zone",
+                "nullable": true,
+                "default": null
+              },
+              "consecutiveFailedPasswordAttempts": {
+                "number": 19,
+                "type": "integer",
+                "nullable": true,
+                "default": "0"
+              },
+              "selectedMfaMethod": {
+                "number": 20,
+                "type": "character varying(255)",
+                "nullable": true,
+                "default": null
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              },
+              {
+                "definition": "btree (username)",
+                "unique": true,
+                "valid": true
+              },
+              {
+                "definition": "btree (lower((username)::text))",
+                "unique": false,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              },
+              {
+                "kind": "unique constraint",
+                "definition": "UNIQUE (username)",
+                "validated": true
+              }
+            ],
+            "triggers": [
+              {
+                "definition": "BEFORE UPDATE ON public.users FOR EACH ROW EXECUTE FUNCTION on_update_timestamp()",
+                "enabled": true
+              }
+            ]
+          }
+        },
+        "outcome": {
+          "status": "completed"
+        },
+        "inserted": {
+          "users": 908
+        }
+      },
+      {
+        "durationMs": 1416.8017089999994,
+        "baselineMaxMs": 2.4147919999995793,
+        "longestBlockedWriteMs": 1017.5233329999992,
+        "writers": {
+          "sign-up": {
+            "attempts": 60,
+            "successes": 60,
+            "errors": {},
+            "maxMs": 1017.5233329999992,
+            "p50Ms": 0.5745420000002923,
+            "p99Ms": 1017.5233329999992
+          },
+          "verify-email": {
+            "attempts": 9,
+            "successes": 8,
+            "errors": {
+              "40P01": 1
+            },
+            "maxMs": 1001.8584580000006,
+            "p50Ms": 0.6073749999995925,
+            "p99Ms": 1001.8584580000006
+          },
+          "login": {
+            "attempts": 9,
+            "successes": 8,
+            "errors": {
+              "40P01": 1
+            },
+            "maxMs": 1001.7008339999993,
+            "p50Ms": 0.6043749999989814,
+            "p99Ms": 1001.7008339999993
+          }
+        },
+        "locks": {
+          "users": {
+            "mode": "ShareLock",
+            "maxWaitMs": 999.634
+          }
+        },
+        "rewrittenTables": [],
+        "writerErrors": {
+          "verify-email": {
+            "40P01": 1
+          },
+          "login": {
+            "40P01": 1
+          }
+        },
+        "overlap": {
+          "old:sign-up": {
+            "attempts": 427,
+            "successes": 427,
+            "errors": {},
+            "maxMs": 2.054041999999754,
+            "p50Ms": 0.9499589999977616,
+            "p99Ms": 1.5720000000001164
+          },
+          "old:verify-email": {
+            "attempts": 427,
+            "successes": 427,
+            "errors": {},
+            "maxMs": 2.151583999999275,
+            "p50Ms": 0.9617079999989073,
+            "p99Ms": 1.5982499999990978
+          },
+          "old:login": {
+            "attempts": 427,
+            "successes": 427,
+            "errors": {},
+            "maxMs": 2.257292000002053,
+            "p50Ms": 0.9240829999980633,
+            "p99Ms": 1.6487919999999576
+          },
+          "new:sign-up": {
+            "attempts": 427,
+            "successes": 427,
+            "errors": {},
+            "maxMs": 2.082124999997177,
+            "p50Ms": 0.9676249999974971,
+            "p99Ms": 1.5163749999992433
+          },
+          "new:verify-email": {
+            "attempts": 426,
+            "successes": 426,
+            "errors": {},
+            "maxMs": 2.0897919999988517,
+            "p50Ms": 0.9533749999973224,
+            "p99Ms": 1.6141250000000582
+          },
+          "new:login": {
+            "attempts": 427,
+            "successes": 427,
+            "errors": {},
+            "maxMs": 2.0158339999979944,
+            "p50Ms": 0.9194590000006428,
+            "p99Ms": 1.4992920000004233
+          }
+        },
+        "agree": [
+          {
+            "name": "users has no invalid index",
+            "count": 0
+          },
+          {
+            "name": "the first 1,000 rows seeded into users are still there",
+            "count": 0
+          },
+          {
+            "name": "every user from before the migration has a lower-case email",
+            "count": 0
+          },
+          {
+            "name": "every user from before the migration has a lower-case username, unless another user has it in another case",
+            "count": 0
+          },
+          {
+            "name": "the first 1,000 seeded users kept their email and username, apart from the case the migration changes",
+            "count": 0
+          }
+        ],
+        "lostWrites": [],
+        "rows": {
+          "users": 101201
+        },
+        "schema": {
+          "users": {
+            "oid": 342653,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              },
+              "email": {
+                "number": 2,
+                "type": "character varying(255)",
+                "nullable": true,
+                "default": null
+              },
+              "authMethods": {
+                "number": 3,
+                "type": "text[]",
+                "nullable": true,
+                "default": null
+              },
+              "superAdmin": {
+                "number": 4,
+                "type": "boolean",
+                "nullable": true,
+                "default": "false"
+              },
+              "firstName": {
+                "number": 5,
+                "type": "character varying(255)",
+                "nullable": true,
+                "default": null
+              },
+              "lastName": {
+                "number": 6,
+                "type": "character varying(255)",
+                "nullable": true,
+                "default": null
+              },
+              "isAccepted": {
+                "number": 7,
+                "type": "boolean",
+                "nullable": true,
+                "default": "false"
+              },
+              "isMfaEnabled": {
+                "number": 8,
+                "type": "boolean",
+                "nullable": true,
+                "default": "false"
+              },
+              "mfaMethods": {
+                "number": 9,
+                "type": "text[]",
+                "nullable": true,
+                "default": null
+              },
+              "devices": {
+                "number": 10,
+                "type": "jsonb",
+                "nullable": true,
+                "default": null
+              },
+              "createdAt": {
+                "number": 11,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "updatedAt": {
+                "number": 12,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "isGhost": {
+                "number": 13,
+                "type": "boolean",
+                "nullable": false,
+                "default": "false"
+              },
+              "username": {
+                "number": 14,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "isEmailVerified": {
+                "number": 15,
+                "type": "boolean",
+                "nullable": true,
+                "default": "false"
+              },
+              "consecutiveFailedMfaAttempts": {
+                "number": 16,
+                "type": "integer",
+                "nullable": true,
+                "default": "0"
+              },
+              "isLocked": {
+                "number": 17,
+                "type": "boolean",
+                "nullable": true,
+                "default": "false"
+              },
+              "temporaryLockDateEnd": {
+                "number": 18,
+                "type": "timestamp with time zone",
+                "nullable": true,
+                "default": null
+              },
+              "consecutiveFailedPasswordAttempts": {
+                "number": 19,
+                "type": "integer",
+                "nullable": true,
+                "default": "0"
+              },
+              "selectedMfaMethod": {
+                "number": 20,
+                "type": "character varying(255)",
+                "nullable": true,
+                "default": null
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              },
+              {
+                "definition": "btree (username)",
+                "unique": true,
+                "valid": true
+              },
+              {
+                "definition": "btree (lower((username)::text))",
+                "unique": false,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              },
+              {
+                "kind": "unique constraint",
+                "definition": "UNIQUE (username)",
+                "validated": true
+              }
+            ],
+            "triggers": [
+              {
+                "definition": "BEFORE UPDATE ON public.users FOR EACH ROW EXECUTE FUNCTION on_update_timestamp()",
+                "enabled": true
+              }
+            ]
+          }
+        },
+        "outcome": {
+          "status": "completed"
+        },
+        "inserted": {
+          "users": 914
+        }
+      }
+    ],
+    "startedAt": "2026-12-20T06:03:24.993Z",
+    "finishedAt": "2026-12-20T06:03:45.000Z",
+    "missing": [],
+    "loosened": [],
+    "destroyed": []
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "unit": "n1-token-indexes",
+  "round": 1,
+  "sha": "76d6ae65bec59c10b3e2a94c3fbd92cc8b0a0527",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "verdict": "send_back",
+  "sentBack": true,
+  "findings": [
+    {
+      "file": "target/token-indexes/migrations/20250710022434_add-index-for-access-token.ts",
+      "quote": "// A build whose migration was killed can still be running in the database.",
+      "problem": "The comment states the killed build can still be running, but nothing in the migration waits for or aborts a stale concurrent build before starting its own; it relies entirely on ensureIndex (which is not part of this diff) to detect that case, so the comment overstates what this file does.",
+      "change": "Either make the comment describe only what this file does (that each build commits on its own and ensureIndex finishes or rebuilds indexes on the next run), or remove the claim that a killed build is still running and handled here."
+    },
+    {
+      "file": "target/token-indexes/migrations/20250710022434_add-index-for-access-token.ts",
+      "quote": "// iat means IdentityAccessToken",
+      "problem": "This comment is repeated verbatim in two places (once in the original block, once in the INDEXES export), adding noise without new information.",
+      "change": "Remove the duplicate comment from the INDEXES export block so the abbreviation is explained only once."
+    }
+  ],
+  "dropped": []
+}

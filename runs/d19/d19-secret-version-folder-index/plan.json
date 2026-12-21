@@ -1,0 +1,29 @@
+{
+  "unit": "d19-secret-version-folder-index",
+  "round": 1,
+  "sha": "ddba7816befd20fa20dbb7e48547037112b10efd",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "risks": [
+    {
+      "statement": "await knex.schema.alterTable(TableName.SecretVersionV2, (t) => { t.index(\"folderId\"); });",
+      "lock": "SHARE lock on \"secret_versions_v2\" (regular CREATE INDEX / ALTER TABLE ADD INDEX, not CONCURRENTLY)",
+      "blocks": "INSERT, UPDATE, DELETE on \"secret_versions_v2\" while the index builds (SHARE conflicts with ROW EXCLUSIVE); for ~1M rows the build scans the whole table and can hold the lock for seconds to minutes",
+      "why": "Knex emits a plain CREATE INDEX, which takes SHARE on the parent table and blocks concurrent writers; the app's two INSERT writers on that table queue up until the index finishes."
+    }
+  ],
+  "breaksRunningApp": [
+    {
+      "writer": "create-secret-version",
+      "reason": "INSERT into \"secret_versions_v2\" takes ROW EXCLUSIVE, which conflicts with the migration's SHARE lock on the same table; the statement blocks until the 1M-row index build completes"
+    },
+    {
+      "writer": "update-secret-version",
+      "reason": "INSERT into \"secret_versions_v2\" takes ROW EXCLUSIVE, which conflicts with the migration's SHARE lock on the same table; the statement blocks until the 1M-row index build completes"
+    },
+    {
+      "writer": "update-secret",
+      "reason": "UPDATE \"secrets_v2\" targets a different table, so it is not directly blocked by the SHARE lock on \"secret_versions_v2\" (unless an unlisted foreign key or trigger couples the tables)"
+    }
+  ],
+  "approach": "Replace the plain index with CREATE INDEX CONCURRENTLY on \\\"folderId\\\" so no SHARE lock blocks writers, run it inside a longer transaction-safe window or as a raw SQL migration, verify the index exists before/after, and keep the column-existence guard; since Knex's t.index() does not emit CONCURRENTLY, use knex.raw() for the concurrent index (and a matching DROP INDEX CONCURRENTLY in down)."
+}
