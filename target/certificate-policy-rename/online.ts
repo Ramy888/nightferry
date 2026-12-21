@@ -35,13 +35,39 @@ async function columnsOf(knex: Knex, table: string): Promise<string[]> {
   return rows.map(({ name }) => name);
 }
 
+/** The columns of `table`'s unique indexes but `id`: writing one of them takes FOR UPDATE, even with the same value. */
+async function keysOf(knex: Knex, table: string): Promise<string[]> {
+  const { rows } = await knex.raw<{ rows: { name: string }[] }>(
+    `SELECT DISTINCT a.attname AS name FROM pg_index AS i
+     JOIN pg_attribute AS a ON a.attrelid = i.indrelid AND a.attnum = ANY (i.indkey)
+     WHERE i.indrelid = ?::regclass AND i.indisunique AND a.attname <> 'id' ORDER BY 1`,
+    [table],
+  );
+  return rows.map(({ name }) => name);
+}
+
+const assign = (columns: string[], from: string): string =>
+  columns.map((column) => `${quote(column)} = ${from}.${quote(column)}`).join(", ");
+const fields = (columns: string[], of: string): string => columns.map((column) => `${of}.${quote(column)}`).join(", ");
+
+/** Writes `columns` of the twin only where they differ, so an update that changes none of them locks nothing. */
+const updateTwin = (target: string, columns: string[]): string => `
+  UPDATE "${target}" AS twin SET ${assign(columns, "NEW")}
+  WHERE twin."id" = NEW."id" AND (${fields(columns, "twin")}) IS DISTINCT FROM (${fields(columns, "NEW")});`;
+
 /**
  * Writes every insert, update and delete of a row of `source` through to `target`. A write of the other trigger is not
- * mirrored back. An upsert, because the copy may not have reached the row yet.
+ * mirrored back.
+ *
+ * A profile being written holds FOR KEY SHARE on both twins for its two foreign keys. An upsert or a write of a key
+ * column would wait for it with FOR UPDATE, which let a profile of the next release deadlock; so a twin that exists gets
+ * its key columns only when they changed, and the rest by a plain UPDATE, which takes FOR NO KEY UPDATE. The upsert is
+ * only for a twin the copy has not committed yet.
  */
 async function mirror(trx: Knex.Transaction, source: string, target: string, columns: string[]): Promise<void> {
   const name = mirrorInto(target);
-  const set = columns.filter((column) => column !== "id").map((column) => `${quote(column)} = EXCLUDED.${quote(column)}`);
+  const keys = await keysOf(trx, source);
+  const others = columns.filter((column) => column !== "id" && !keys.includes(column));
   await trx.raw(`
     CREATE OR REPLACE FUNCTION ${name}() RETURNS trigger AS $$
     BEGIN
@@ -50,11 +76,16 @@ async function mirror(trx: Knex.Transaction, source: string, target: string, col
       END IF;
       IF TG_OP = 'DELETE' THEN
         DELETE FROM "${target}" WHERE "id" = OLD."id";
-      ELSE
+        RETURN NULL;
+      END IF;
+      IF NOT EXISTS (SELECT 1 FROM "${target}" WHERE "id" = NEW."id") THEN
         INSERT INTO "${target}" (${columns.map(quote).join(", ")})
         VALUES (${columns.map((column) => `NEW.${quote(column)}`).join(", ")})
-        ON CONFLICT ("id") DO UPDATE SET ${set.join(", ")};
+        ON CONFLICT ("id") DO UPDATE SET ${assign([...keys, ...others], "EXCLUDED")};
+        RETURN NULL;
       END IF;
+      ${updateTwin(target, keys)}
+      ${updateTwin(target, others)}
       RETURN NULL;
     END;
     $$ LANGUAGE plpgsql

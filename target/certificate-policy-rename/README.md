@@ -62,6 +62,13 @@ waits at most 100 ms for a lock and then tries again, it:
 5. adds the foreign key to the policies NOT VALID and validates it, then makes the column NOT NULL through a validated
    check.
 
+The write-through never takes FOR UPDATE on a twin that exists. A profile being created or updated holds FOR KEY SHARE
+on the policy in both tables for its two foreign keys. In round 1 the trigger upserted the twin, and Postgres locks a row
+FOR UPDATE for an upsert, or for any update that writes a column of a unique index, even with the value unchanged. So a
+policy update waited for the profile, and a profile of the next release could deadlock (40P01). Now the trigger writes the
+key columns (`name`, `projectId`) only when they changed, and the other columns with a plain UPDATE where they differ,
+which takes only FOR NO KEY UPDATE. It upserts only a row that the copy has not committed yet.
+
 Every step can run again after an interruption. `down` drops only what `up` added: the triggers kept the old table and
 column complete. `contract/20260112182953_drop-certificate-template.ts` drops the old table, the old column and the
 triggers once no running release writes them; a person signs and runs it. Its `down` builds the old shape again.

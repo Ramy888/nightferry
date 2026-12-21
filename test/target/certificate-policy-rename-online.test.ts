@@ -265,6 +265,55 @@ describe("the two releases side by side", () => {
 
     expect(await apart()).toEqual({ tables: 0, links: 0 });
   });
+
+  it("updates a policy through either table while a profile of the next release that uses it is being created", async () => {
+    const [create, updateOld, updateNew] = [newWriters[2]!, oldWriters[1]!, newWriters[1]!];
+    await withClient(url, (creator) =>
+      withClient(url, async (updater) => {
+        // The open insert holds FOR KEY SHARE on the policy in both tables, for its two foreign keys.
+        await creator.query("BEGIN");
+        const { certificatePolicyId } = (await creator.query(create.sql, create.params?.(0))).rows[0];
+        await updater.query("SET lock_timeout = '250ms'");
+        for (const update of [updateOld, updateNew]) {
+          const params = update.params!(0);
+          await updater.query(update.sql, [...params.slice(0, -1), certificatePolicyId]);
+        }
+        await creator.query("COMMIT");
+      }),
+    );
+
+    expect(await disagreeing()).toEqual(AGREE);
+    expect(await apart()).toEqual({ tables: 0, links: 0 });
+  });
+
+  it("renames a policy in the other table too, whichever table it is renamed in", async () => {
+    const policy = await firstPolicy();
+    const name = async (table: string) => (await db.raw(`SELECT "name" FROM ${table} WHERE "id" = ?`, [policy])).rows[0].name;
+
+    for (const [table, renamed] of [[TEMPLATES, "renamed-old"], [POLICIES, "renamed-new"]] as const) {
+      await db.raw(`UPDATE ${table} SET "name" = ? WHERE "id" = ?`, [renamed, policy]);
+      expect([await name(TEMPLATES), await name(POLICIES)]).toEqual([renamed, renamed]);
+    }
+    expect(await apart()).toEqual({ tables: 0, links: 0 });
+  });
+
+  it("writes into the twin only when it differs", async () => {
+    const policy = await firstPolicy();
+    const twin = await db.transaction(async (trx) => {
+      const update = () => trx.raw(`UPDATE ${TEMPLATES} SET "description" = 'same' WHERE "id" = ?`, [policy]);
+      const version = async () => (await trx.raw(`SELECT ctid::text AS v FROM ${POLICIES} WHERE "id" = ?`, [policy])).rows[0].v;
+      const first = await version();
+      await update();
+      const changed = await version();
+      // In the same transaction now() and so updatedAt stay the same: the twin already holds every value.
+      await update();
+      return { first, changed, again: await version() };
+    });
+
+    expect(twin.changed).not.toBe(twin.first);
+    expect(twin.again).toBe(twin.changed);
+    expect(await apart()).toEqual({ tables: 0, links: 0 });
+  });
 });
 
 describe("the contract step", () => {
