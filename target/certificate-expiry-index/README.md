@@ -16,8 +16,32 @@ status together with the expiry date and had other settings. The one that shippe
 
 ## What was adapted
 
-- `migrations/20260316124623_certificate-cleanup.ts` is upstream's word for word, apart from its imports.
+- `migrations/20260316124623_certificate-cleanup.ts` was rewritten to run while the app serves traffic (see below). Upstream's
+  version is kept in `test/judge/originals/certificate-expiry-index`.
 - `writers.ts` holds the SQL Knex produces for upstream's DAL calls, not the services that make them.
+
+## The rewrite for a running app
+
+Upstream's plain `CREATE INDEX` held SHARE on `certificates` for the whole build: under load `import-certificate` waited 808 ms
+(median of 3 runs) against a bound of 250 ms. The rewrite delivers the same schema and data:
+
+- It exports `config = { transaction: false }`. The table of settings and its `updatedAt` trigger are created, unchanged, in a
+  transaction of their own with `lock_timeout` 100 ms that gives up its place in the queue behind a lock on `projects` and
+  tries again (`briefly`), so it comes whole or not at all.
+- `idx_certificates_not_after` is built with `CREATE INDEX CONCURRENTLY IF NOT EXISTS` through `ensureIndex`, on a connection
+  of its own with no transaction. Writes to `certificates` go on during the build; an index an interrupted run left invalid is
+  rebuilt, and one of the same name with another definition is refused.
+- `down` drops the trigger and the table in a short transaction, then the index with `DROP INDEX CONCURRENTLY IF EXISTS`. Both
+  `up` and `down` can run again after an interruption.
+
+- Both `up` and `down` first refuse to run inside a transaction, with an error that says to apply the migration with
+  `transaction: false`: nothing here proves that a runner honours `config`, and a concurrent build inside a transaction would
+  fail obscurely, after the table of settings was already created.
+
+Nothing is renamed or dropped. Whether either release reads or writes `certificate_cleanup_configs` or
+`idx_certificates_not_after` is decided by `writers.ts`, the evidence for both releases: there `newWriters` are `oldWriters`,
+whose only statements are the insert of `import-certificate` and the update of `revoke-certificate` on `certificates`. On that
+evidence no contract step is needed; a release with other writes would have to be checked against it again.
 
 ## What is this project's own
 
