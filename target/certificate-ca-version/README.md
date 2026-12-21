@@ -19,10 +19,46 @@ certificate.
 
 ## What was adapted
 
-- `migrations/20240802181855_ca-cert-version.ts` is upstream's word for word, apart from its imports.
+- `migrations/20240802181855_ca-cert-version.ts` is rewritten to run while the app writes; see below.
 - `writers.ts` holds the SQL Knex produces for upstream's DAL calls, not the services that make them.
 - `renewCaCert` makes the certificate it has just created the active one. A writer does not know that id, so
   `activate-authority-certificate` names the authority's seeded certificate.
+
+## What the rewrite changed
+
+Upstream's migration did everything in one transaction. It locked the four tables one after the other, deadlocked with
+certificates being issued (40P01) and rolled back. That left the unique constraints in place and the new columns missing, so
+the next release failed with 23505 and 42703. While it ran, it blocked every write for seconds. The rewrite delivers the same
+columns, foreign keys (with the same names), `NOT NULL`s and dropped unique constraints, in steps that each commit on their own
+(`online.ts` holds the shared parts):
+
+- Each column is added nullable, which reads no row, together with the triggers that fill it from the old shape. A trigger
+  only fills a value that a write left out, so the next release's own values are kept:
+  - `sync_certificate_authority_certs_to_version` gives a new authority certificate version 1;
+  - `sync_certificate_authority_certs_to_casecretid` gives it its authority's key;
+  - `sync_certificate_authority_certs_to_activecacertid` makes an authority's first certificate its active one;
+  - `sync_certificates_to_cacertid` gives an issued certificate its authority's active certificate, else its newest.
+- Existing rows get the same values in batches of 1,000 by id (`fill`). `runBackfill` walks an integer key, and these tables
+  have only a uuid.
+- The foreign keys are added `NOT VALID` and validated afterwards. `version`, `caSecretId` and `caCertId` become `NOT NULL` through a
+  `NOT VALID` check that is validated, so `SET NOT NULL` does not read the rows either.
+- `caId` gets a plain index on the certificates and on the keys of the authorities, built concurrently, before the unique
+  constraints that were its only index are dropped.
+- A step that needs a strong lock waits 100 ms for it, lets the queued writes through and tries again (`briefly` from
+  `../certificates/online.ts`).
+- It can run again after an interruption at any point: columns, keys and indexes are only added when missing, a key or check
+  left `NOT VALID` is validated, and a fill only touches rows that are still NULL.
+- `down` drops the triggers and the foreign keys and makes the columns nullable again. It keeps the columns and their values,
+  and the indexes. As upstream's `down`, it does not bring back the unique constraints.
+
+`caSecretId` is `NOT NULL` once the migration ends, as upstream's is. A first round left it nullable, and the re-rehearsal
+sent that back. The cost: the running release stores a new root authority's certificate before its key, in one transaction
+(`createCa`). After the migration that insert finds no key, so it fails with 23502 until the next release, which stores the
+key first, replaces it. Importing a certificate for an authority that already has its key, the only certificate write in
+`writers.ts`, keeps working.
+
+`contract/20240802181856_drop-ca-cert-syncs.ts` drops the triggers. Nothing runs it: a person signs it and runs it once the
+running release is gone. Its `down` brings the triggers back and fills again.
 
 ## What is this project's own
 
@@ -44,6 +80,8 @@ up, and then fail with 23505.
 - `signCertFromCa`, new in the next release, which issues a certificate for a request made elsewhere.
 
 ## What to know when judging
+
+What follows describes upstream's migration, which the rewrite replaces.
 
 After the migration the running release can neither issue a certificate nor import one for an authority: both lack a column that
 is NOT NULL by then, and fail with 23502.
