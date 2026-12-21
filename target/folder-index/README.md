@@ -12,8 +12,24 @@ project. They come from Infisical outside any `ee/` folder, at two commits:
 
 ## What was adapted
 
-- `migrations/20250319134021_recursive-folder-index.ts` is upstream's word for word, apart from its imports.
+- `migrations/20250319134021_recursive-folder-index.ts` was rewritten to run while the app serves traffic (see below).
+  Upstream's version is kept in `test/judge/originals/folder-index`.
 - `writers.ts` holds the SQL Knex produces for upstream's DAL calls, not the services that make them.
+
+## The rewrite for a running app
+
+Upstream's plain `CREATE INDEX` held SHARE on `secret_folders` for the whole build: under load `create-folder` waited 582 ms
+(median of 3 runs) against a bound of 250 ms. The rewrite delivers the same schema and data:
+
+- It exports `config = { transaction: false }` and builds `secret_folders_parentid_name_index`, the name Knex gave upstream's
+  index, with `CREATE INDEX CONCURRENTLY IF NOT EXISTS` through `ensureIndex`, on a connection of its own with no transaction.
+  Writes to `secret_folders` go on during the build. An index an interrupted run left invalid is rebuilt, and one of the same
+  name with another definition is refused.
+- `down` drops the index with `DROP INDEX CONCURRENTLY IF EXISTS`, so it lets writes go on and can run again.
+- As upstream, both do nothing when `parentId` or `name` is missing.
+- Both refuse to run inside a transaction, with an error that says to apply the migration with `transaction: false`.
+
+Nothing is renamed or dropped, and no write changes (`newWriters` are `oldWriters`), so no trigger or contract step is needed.
 
 ## What is this project's own
 
