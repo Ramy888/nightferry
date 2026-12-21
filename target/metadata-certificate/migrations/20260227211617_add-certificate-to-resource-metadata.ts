@@ -1,40 +1,16 @@
 import type { Knex } from "knex";
 
-import { TableName } from "../../secret-tables.ts";
+import { addColumns } from "../online.ts";
+
+// Only the columns. The indexes and foreign keys of upstream's migration follow in the next three files, each of which
+// commits on its own, so no lock outlives its step.
+export const config = { transaction: false };
 
 export async function up(knex: Knex): Promise<void> {
-  if (!(await knex.schema.hasColumn(TableName.ResourceMetadata, "certificateId"))) {
-    await knex.schema.alterTable(TableName.ResourceMetadata, (tb) => {
-      tb.uuid("certificateId");
-      tb.foreign("certificateId").references("id").inTable(TableName.Certificate).onDelete("CASCADE");
-      tb.index("certificateId");
-    });
-  }
-
-  if (!(await knex.schema.hasColumn(TableName.ResourceMetadata, "certificateRequestId"))) {
-    await knex.schema.alterTable(TableName.ResourceMetadata, (tb) => {
-      tb.uuid("certificateRequestId");
-      tb.datetime("certificateRequestCreatedAt");
-      tb.foreign(["certificateRequestId", "certificateRequestCreatedAt"])
-        .references(["id", "createdAt"])
-        .inTable(TableName.CertificateRequests)
-        .onDelete("CASCADE");
-      tb.index("certificateRequestId");
-    });
-  }
+  await addColumns(knex);
 }
 
-export async function down(knex: Knex): Promise<void> {
-  if (await knex.schema.hasColumn(TableName.ResourceMetadata, "certificateId")) {
-    await knex.schema.alterTable(TableName.ResourceMetadata, (tb) => {
-      tb.dropColumn("certificateId");
-    });
-  }
-
-  if (await knex.schema.hasColumn(TableName.ResourceMetadata, "certificateRequestId")) {
-    await knex.schema.alterTable(TableName.ResourceMetadata, (tb) => {
-      tb.dropColumn("certificateRequestCreatedAt");
-      tb.dropColumn("certificateRequestId");
-    });
-  }
+export async function down(): Promise<void> {
+  // Keeps the columns and whatever was written to them, where upstream dropped them: no table or column is dropped, and
+  // `up` can run again on what is left. Neither release needs them gone.
 }
