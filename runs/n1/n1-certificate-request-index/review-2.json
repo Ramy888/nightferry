@@ -1,0 +1,29 @@
+{
+  "unit": "n1-certificate-request-index",
+  "round": 2,
+  "sha": "74a254111f6768d2225006c6af476c6cd34de736",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "verdict": "send_back",
+  "sentBack": false,
+  "findings": [],
+  "dropped": [
+    {
+      "file": "test/target/certificate-request-index-online.test.ts",
+      "quote": "const whileAppTransactionIsOpen = (use: (client: Client) => Promise<unknown>) =>\n  withClient(url, (holder) =>\n    withClient(url, async (other) => {\n      await holder.query(\"BEGIN; LOCK TABLE certificate_requests, certificates IN ROW EXCLUSIVE MODE\");",
+      "problem": "The test claims to prove writes proceed while a CONCURRENTLY build waits for an open transaction, but the holder only takes ROW EXCLUSIVE locks, which do not conflict with the SHARE UPDATE EXCLUSIVE lock a concurrent build takes, so the build would not actually wait; a ROW EXCLUSIVE holder also cannot block ordinary INSERT/UPDATE/DELETE writes. The lock scenario therefore does not exercise the claimed 250 ms bound and the test cannot detect a migration that blocks writes. It should use a lock mode that conflicts with both builds and writes (e.g. SHARE ROW EXCLUSIVE or ACCESS SHARE via a long-running transaction) so the build genuinely waits and writes genuinely contend.",
+      "change": "Change the holder's lock to a mode that blocks a concurrent index build and the app's writes so the test measures real contention (for example LOCK TABLE ... IN SHARE ROW EXCLUSIVE MODE), or otherwise ensure the open transaction holds a lock conflicting with SHARE UPDATE EXCLUSIVE/ROW EXCLUSIVE."
+    },
+    {
+      "file": "test/target/certificate-request-index-online.test.ts",
+      "quote": "const disagreeing = async (): Promise<number[]> => {\n  const counts: number[] = [];\n  for (const { sql } of certificateRequestIndex.agree) counts.push((await db.raw(sql)).rows[0].n);\n  return counts;\n};\nconst agreeing = certificateRequestIndex.agree.map(() => 0);",
+      "problem": "The \"disagreeing\" helper runs each agreement SQL only against the rewritten database and compares the counts to zeros, so it can never detect the rewritten schema diverging from upstream's; it reads only one side, making the agreement check vacuous even when the judge measured schema equality.",
+      "change": "Run the agreement SQL against both the rewritten and the original databases and assert the counts are equal (or run it against both in compareSchemas-style fashion) so divergence is actually detected."
+    },
+    {
+      "file": "target/certificate-request-index/migrations/20260608123213_add-certificate-requests-certificate-id-index.ts",
+      "quote": "export const CERTIFICATE_ID_INDEX: IndexSpec = {\n  table: TableName.CertificateRequests,\n  columns: [\"certificateId\", \"createdAt\"],\n  name: \"certificate_requests_certificate_id_created_at_idx\"\n};\n\ninterface IndexSpec {\n  table: string;\n  columns: string[];\n  name: string;\n  /** Only rows where this column is set, as upstream's `whereNotNull` predicate. */\n  partialOn?: string;\n}",
+      "problem": "IndexSpec declares `partialOn` as an optional column while CERTIFICATE_ID_INDEX (a non-partial index) omits it, but createSql builds the predicate from `partialOn` rather than from an explicit flag, so a non-partial index whose first column is named like a partial-on column could accidentally gain a WHERE clause; the spec conflates \"column to test for null\" with \"index is partial\".",
+      "change": "Add an explicit `partial: boolean` (or `predicate`) field to IndexSpec and build the WHERE clause only from that field, keeping `partialOn` (or a dedicated predicate column) as the column tested."
+    }
+  ]
+}

@@ -1,0 +1,42 @@
+{
+  "unit": "d20-user-email-case",
+  "round": 2,
+  "sha": "676b74d1399d56a41c747aafeceee45720514e82",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "verdict": "send_back",
+  "sentBack": false,
+  "findings": [
+    {
+      "file": "target/user-email-case/migrations/20250430174352_email-case-change.ts",
+      "quote": "async function withConnection(knex: Knex, use: (client: Client, url: string) => Promise<void>): Promise<void> {",
+      "problem": "withConnection requires a use callback taking both client and url, but down calls it with a callback taking only client, so the url the backfill needs is never passed to down's client; the shared helper's url argument is a lie here.",
+      "change": "Make down's callback accept and ignore the url parameter so the signature matches withConnection and nothing is silently dropped."
+    },
+    {
+      "file": "target/user-email-case/migrations/20250430174352_email-case-change.ts",
+      "quote": "const plan = { id, table: id, key: \"key\", set: `${column} = lower(${column})`, where: \"true\", batchSize: BATCH_SIZE };",
+      "problem": "The backfill plan treats the view (id) as the table and filters with where \"true\", so it re-checks every user each run instead of resuming only the users still to be changed; progress in nightferry_backfill is not wired into the scan, so an interrupted backfill cannot reliably resume from where it stopped.",
+      "change": "Add the backfill progress condition to plan.where so runBackfill resumes from the last completed batch rather than re-scanning the whole view."
+    },
+    {
+      "file": "target/user-email-case/migrations/20250430174352_email-case-change.ts",
+      "quote": "const url = new URL(databaseUrl(\"postgres://localhost\", database));",
+      "problem": "urlOf rebuilds a connection URL as postgres://localhost and only adds settings from knex's connectionSettings, dropping knex's actual host, port, and ssl configuration; TLS options such as sslmode are not reliably carried onto the backfill's separate connections.",
+      "change": "Build the backfill URL from knex's actual connection settings (host, port, sslmode) instead of hardcoding postgres://localhost."
+    },
+    {
+      "file": "target/user-email-case/migrations/20250430174352_email-case-change.ts",
+      "quote": "await withConnection(knex, async (client) => {",
+      "problem": "down opens its own connection and drops the helper index and username index with CONCURRENTLY while knex may still hold its migration lock, which can fail or deadlock instead of cleanly releasing what a partial run left behind.",
+      "change": "Have down use knex's existing connection/transaction context for its cleanup so it does not open a competing connection while the migration lock is held."
+    }
+  ],
+  "dropped": [
+    {
+      "file": "test/target/user-email-case-online.test.ts",
+      "quote": "expect(await query(\"SELECT id, batches, rows::int AS rows FROM nightferry_backfill ORDER BY id\")).toEqual([\n      { id: \"users_email_lower_case\", batches: 2, rows: 2700 },\n      { id: \"users_username_lower_case\", batches: 2, rows: 2500 },\n    ]);",
+      "problem": "The test hardcodes exact batch counts and row totals from one seed run, so it measures the current fixture rather than verifying resume behaviour; a weakened measurement that would not catch a backfill that rescans or double-processes users.",
+      "change": "Replace the exact row/batch expectations with assertions that every non-ghost user with capitals is lowercased exactly once and that re-running after a cut-off finishes without changing any user twice."
+    }
+  ]
+}

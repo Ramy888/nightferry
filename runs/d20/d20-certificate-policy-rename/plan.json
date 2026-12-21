@@ -1,0 +1,39 @@
+{
+  "unit": "d20-certificate-policy-rename",
+  "round": 1,
+  "sha": "07cd1445574dc2801fd2b6044ad0aed12f2a70ec",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "risks": [
+    {
+      "statement": "await knex.schema.renameTable(TableName.PkiCertificateTemplateV2, TableName.PkiCertificatePolicy);",
+      "lock": "ACCESS EXCLUSIVE on pki_certificate_templates_v2",
+      "blocks": "create-policy and update-policy (INSERT/UPDATE on pki_certificate_templates_v2) take ROW EXCLUSIVE and must queue behind it; while held, no new access to the table is allowed",
+      "why": "RENAME TABLE is ALTER TABLE ... RENAME TO, which requires ACCESS EXCLUSIVE. It conflicts with the app's constant inserts/updates on the 100k-row table, so policy writes block and the table is unavailable for the duration of the metadata change (fast, but exclusive)."
+    },
+    {
+      "statement": "t.renameColumn(\"certificateTemplateId\", \"certificatePolicyId\");",
+      "lock": "ACCESS EXCLUSIVE on pki_certificate_profiles",
+      "blocks": "create-profile and update-profile (INSERT/UPDATE referencing certificateTemplateId) take ROW EXCLUSIVE and queue behind it",
+      "why": "RENAME COLUMN requires ACCESS EXCLUSIVE on pki_certificate_profiles (100k rows), conflicting with the app's constant profile inserts/updates; writes are blocked for the brief metadata change."
+    }
+  ],
+  "breaksRunningApp": [
+    {
+      "writer": "create-policy",
+      "reason": "After up() renames the table to pki_certificate_policy, `insert into \"pki_certificate_templates_v2\" ...` fails: relation \"pki_certificate_templates_v2\" does not exist."
+    },
+    {
+      "writer": "update-policy",
+      "reason": "Same missing relation: `update \"pki_certificate_templates_v2\" set ...` fails because the table no longer exists under that name."
+    },
+    {
+      "writer": "create-profile",
+      "reason": "After up() renames the column to certificatePolicyId, the INSERT column list references \"certificateTemplateId\", which no longer exists: column does not exist."
+    },
+    {
+      "writer": "update-profile",
+      "reason": "`set \"certificateTemplateId\" = $1` references the renamed column, which no longer exists: column does not exist."
+    }
+  ],
+  "approach": "This is a breaking rename, not backward compatible: the app SQL still references pki_certificate_templates_v2 and certificateTemplateId. Do not run it against a live app that keeps using the old names. Either pause app writes in a short maintenance window, run the migration, redeploy the app using pki_certificate_policy and certificatePolicyId, then resume; or, for zero downtime, avoid a plain rename and use an additive strategy (add new table/column, backfill via triggers and dual writes, switch the app to the new names, then drop the old objects). The migration must be paired with an app redeploy (or a temporary compatibility view) so the four writers do not fail immediately after up()."
+}

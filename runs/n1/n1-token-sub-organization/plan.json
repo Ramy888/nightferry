@@ -1,0 +1,41 @@
+{
+  "unit": "n1-token-sub-organization",
+  "round": 1,
+  "sha": "df880c60cbfeef3e337be311d8965ab0d55a05ef",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "risks": [
+    {
+      "statement": "await knex.schema.hasColumn(TableName.IdentityAccessToken, \"subOrganizationId\");",
+      "lock": "AccessShareLock on identity_access_tokens",
+      "blocks": "nothing meaningful (AccessShareLock only conflicts with AccessExclusiveLock)",
+      "why": "It only reads the catalog to check column existence; it is brief and does not block the app's INSERT/UPDATE writers."
+    },
+    {
+      "statement": "await knex.schema.alterTable(TableName.IdentityAccessToken, (t) => { t.uuid(\"subOrganizationId\").nullable(); t.foreign(\"subOrganizationId\").references(\"id\").inTable(TableName.Organization).onDelete(\"CASCADE\"); });",
+      "lock": "SHARE ROW EXCLUSIVE on identity_access_tokens; SHARE on organizations (for the new foreign key)",
+      "blocks": "INSERT/UPDATE/DELETE on identity_access_tokens — i.e. login, renew-token, and revoke-token — plus any other DDL on that table, for the whole ALTER TABLE transaction",
+      "why": "Knex emits a non-concurrent ALTER TABLE. Adding the nullable uuid column is a fast metadata change in modern Postgres, but adding the FOREIGN KEY validates existing rows against organizations; even though every value is NULL, Postgres still scans identity_access_tokens (1,000,000 rows) while holding SHARE ROW EXCLUSIVE, which conflicts with the ROW EXCLUSIVE lock taken by the app's writes. On a million-row table that scan holds the write-blocking lock for seconds or more, queueing or timing out the writers."
+    },
+    {
+      "statement": "await knex.schema.alterTable(TableName.IdentityAccessToken, (t) => { t.dropColumn(\"subOrganizationId\"); });",
+      "lock": "SHARE ROW EXCLUSIVE on identity_access_tokens",
+      "blocks": "INSERT/UPDATE/DELETE on identity_access_tokens — i.e. login, renew-token, and revoke-token — for the duration of the DROP COLUMN statement",
+      "why": "DROP COLUMN takes SHARE ROW EXCLUSIVE. It is metadata-only in modern Postgres, but the lock still excludes concurrent ROW EXCLUSIVE writers until the statement completes."
+    }
+  ],
+  "breaksRunningApp": [
+    {
+      "writer": "login",
+      "reason": "INSERT into \"identity_access_tokens\" takes ROW EXCLUSIVE, which conflicts with the migration's SHARE ROW EXCLUSIVE on identity_access_tokens; it is blocked (and may time out) while the ALTER TABLE—especially the foreign-key validation scan over 1,000,000 rows—holds the lock."
+    },
+    {
+      "writer": "renew-token",
+      "reason": "UPDATE \"identity_access_tokens\" takes ROW EXCLUSIVE, which conflicts with the migration's SHARE ROW EXCLUSIVE on identity_access_tokens; it is blocked (and may time out) while the ALTER TABLE holds the lock."
+    },
+    {
+      "writer": "revoke-token",
+      "reason": "UPDATE \"identity_access_tokens\" takes ROW EXCLUSIVE, which conflicts with the migration's SHARE ROW EXCLUSIVE on identity_access_tokens; it is blocked (and may time out) while the ALTER TABLE holds the lock."
+    }
+  ],
+  "approach": "Run the column add and the foreign key as separate, lock-aware steps. First add the nullable column alone (fast metadata change, still briefly exclusive). Then add the foreign key with NOT VALID so no scan blocks writers, followed by a separate VALIDATE CONSTRAINT (which takes only a SHARE lock on the table and does not block inserts/updates). Avoid wrapping both in one ALTER TABLE transaction so the write-blocking SHARE ROW EXCLUSIVE lock is not held across a million-row scan. After the migration the app's statements are safe as written: the column is nullable, inserts omit it (NULL satisfies the FK), and updates do not touch it."
+}

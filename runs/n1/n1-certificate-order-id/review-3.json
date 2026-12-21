@@ -1,0 +1,30 @@
+{
+  "unit": "n1-certificate-order-id",
+  "round": 3,
+  "sha": "ec17ea5cf8f2c69c59945f48ec560c8e4bc2699f",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "verdict": "send_back",
+  "sentBack": false,
+  "findings": [
+    {
+      "file": "target/certificate-order-id/migrations/20260824173418_add-certificate-order-id.ts",
+      "quote": "if (filled === 0) page += BATCH_PAGES;",
+      "problem": "The page walk only advances when a batch fills nothing. A batch can pick certificates yet fill none of them (every page already ordered or every picked row holds an app lock that causes lock_timeout), so page never advances and orderCertificates loops forever re-reading the same pages; an interrupted or contended run can never resume to the end.",
+      "change": "Advance the page after every batch regardless of whether it filled anything, since locked rows are retried by briefly and rows that still lack an order are found again on later passes."
+    },
+    {
+      "file": "target/certificate-order-id/migrations/20260824173418_add-certificate-order-id.ts",
+      "quote": "async function orderBatch(trx: Knex.Transaction, page: number): Promise<Batch>",
+      "problem": "The comment says the walk visits pages in storage order and never locks the same certificates twice, but a batch that fills nothing leaves page unchanged, so the same certificates and their app locks are retried indefinitely instead of being skipped until a later pass.",
+      "change": "Make orderBatch advance its page range on every call so progress does not depend on filling rows."
+    }
+  ],
+  "dropped": [
+    {
+      "file": "test/target/certificate-order-id-online.test.ts",
+      "quote": "await migration.up(db);\n    const given = await orders();\n    await db.raw(`ALTER TABLE certificates ALTER COLUMN \"orderId\" DROP NOT NULL`);\n    await db.raw(`UPDATE certificates SET \"orderId\" = NULL WHERE \"id\" = ANY (?::uuid[])`, [[2, 7].map(certificate)]);\n    await db.raw(`ALTER TABLE certificates ADD CONSTRAINT certificates_order_id_not_null CHECK (\"orderId\" IS NOT NULL) NOT VALID`);\n\n    await migration.up(db);",
+      "problem": "The \"interrupted\" run is faked: up deletes all NOT NULL evidence, so the second run cannot prove it finishes what an interruption left or that it keeps previously given orders.",
+      "change": "Rewrite the test so up runs against the state a real interruption leaves: NOT NULL dropped, only some orders cleared, and NOT VALID check present."
+    }
+  ]
+}

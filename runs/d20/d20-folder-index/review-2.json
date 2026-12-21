@@ -1,0 +1,17 @@
+{
+  "unit": "d20-folder-index",
+  "round": 2,
+  "sha": "1c1f62a3edc9d7a36b87e0b3b552369eb107ba4c",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "verdict": "send_back",
+  "sentBack": false,
+  "findings": [
+    {
+      "file": "target/folder-index/migrations/20250319134021_recursive-folder-index.ts",
+      "quote": "// The default name Knex gives an index on these columns, so that the schema is the same as with `t.index()`.",
+      "problem": "The comment is a lie: Knex generates index names with the column names as given (camelCase preserved), so `t.index([\"parentId\", \"name\"])` names the index `secret_folders_parentId_name_index`, not `secret_folders_parentid_name_index`. The rewritten migration therefore leaves a differently named index than upstream's `t.index()`, so the schema is not the same.",
+      "change": "Either drop the misleading comment and document the exact chosen name, or rename the index to `secret_folders_parentId_name_index` to match what `t.index()` would produce and keep the schema identical."
+    }
+  ],
+  "dropped": []
+}

@@ -1,0 +1,53 @@
+{
+  "unit": "d20-certificate-ca-version",
+  "round": 1,
+  "sha": "52f3bfee96b6e6253126488e0462abfd629737cc",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "verdict": "send_back",
+  "sentBack": false,
+  "findings": [],
+  "dropped": [
+    {
+      "file": "target/certificate-ca-version/migrations/20240802181857_ca-cert-version-backfill.ts",
+      "quote": "export async function down(knex: Knex): Promise<void> {\n  for (const { source, table } of FILLS) {\n    await knex.raw(`DROP VIEW IF EXISTS \"${table}\"`);\n    await dropIndex(knex, indexOf(source));\n  }\n  if (!(await knex.schema.hasTable(PROGRESS_TABLE))) return;\n  const ids = FILLS.map(({ id }) => id);\n  await knex(PROGRESS_TABLE).whereIn(\"id\", ids).delete();\n}",
+      "problem": "down deletes the backfill progress rows while leaving the filled columns in place, so a later up would treat already-filled rows as empty and re-run batches; more importantly it is the rollback of the fill step and cannot know which batches an interrupted up completed, because runBackfill's resume state is dropped here instead of being preserved or recomputed.",
+      "change": "Make down only drop the view and index, and stop deleting progress rows; an interrupted up resumes through runBackfill's own progress table, and an explicit rollback should reset the filled columns before dropping progress."
+    },
+    {
+      "file": "target/certificate-ca-version/migrations/20240802181859_ca-cert-version-not-null.ts",
+      "quote": "export async function up(knex: Knex): Promise<void> {\n  for (const { table, column } of REQUIRED) {\n    await rejectRows(knex, `\"${column}\" of ${table} is still empty`, `SELECT count(*) AS n FROM \"${table}\" WHERE \"${column}\" IS NULL`);\n    const check = `ca_version_${column}_filled`;\n    const tables = [table];\n    await alterOnline(knex, {\n      tables,\n      statements: [\n        `ALTER TABLE \"${table}\" DROP CONSTRAINT IF EXISTS \"${check}\"`,\n        `ALTER TABLE \"${table}\" ADD CONSTRAINT \"${check}\" CHECK (\"${column}\" IS NOT NULL) NOT VALID`,\n      ],\n    });\n    await alterOnline(knex, { tables, statements: [`ALTER TABLE \"${table}\" VALIDATE CONSTRAINT \"${check}\"`] });\n    await alterOnline(knex, {\n      tables,\n      statements: [\n        `ALTER TABLE \"${table}\" ALTER COLUMN \"${column}\" SET NOT NULL`,\n        `ALTER TABLE \"${table}\" DROP CONSTRAINT \"${check}\"`,\n      ],\n    });\n  }\n}",
+      "problem": "The SET NOT NULL relies on the just-validated check constraint, but Postgres only uses a checked constraint to prove nullability when the constraint is owned by the same table and is not marked NO INHERIT / is still present; dropping it in the same statement batch before SET NOT NULL loses the proof, so SET NOT NULL still scans the table and can block writers longer than intended.",
+      "change": "Keep the validated check constraint in place after SET NOT NULL instead of dropping it immediately, or apply SET NOT NULL while the validated NOT VALID check still exists and only drop the check in a later step."
+    },
+    {
+      "file": "target/certificate-ca-version/migrations/20240802181900_ca-cert-version-foreign-keys.ts",
+      "quote": "export async function up(knex: Knex): Promise<void> {\n  for (const { table, column, parent, onDelete, name } of FOREIGN_KEYS) {\n    await rejectRows(\n      knex,\n      `\"${column}\" of ${table} names a row that ${parent} does not have`,\n      `SELECT count(*) AS n FROM \"${table}\" child LEFT JOIN \"${parent}\" parent ON parent.\"id\" = child.\"${column}\"\n       WHERE child.\"${column}\" IS NOT NULL AND parent.\"id\" IS NULL`,\n    );\n    if (!(await hasConstraint(knex, table, name))) {\n      await alterOnline(knex, {\n        tables: [table, parent],\n        statements: [\n          `ALTER TABLE \"${table}\" ADD CONSTRAINT \"${name}\" FOREIGN KEY (\"${column}\") REFERENCES \"${parent}\" (\"id\")${onDelete} NOT VALID`,\n        ],\n      });\n    }\n    await alterOnline(knex, { tables: [table], statements: [`ALTER TABLE \"${table}\" VALIDATE CONSTRAINT \"${name}\"`] });\n  }\n}",
+      "problem": "VALIDATE CONSTRAINT runs inside alterOnline, which first takes LOCK TABLE ... IN SHARE UPDATE EXCLUSIVE MODE on the child table; that lock conflicts with the ALTER TABLE VALIDATE CONSTRAINT itself and serializes all foreign-key validation behind a writer-exclusive lock, defeating the claimed online behavior.",
+      "change": "Run VALIDATE CONSTRAINT outside alterOnline (plain knex.raw in its own transaction) so it holds only SHARE UPDATE EXCLUSIVE / ROW SHARE and does not queue behind the alterOnline lock."
+    },
+    {
+      "file": "target/certificate-ca-version/migrations/20240802181858_ca-cert-version-many-per-authority.ts",
+      "quote": "export async function down(knex: Knex): Promise<void> {\n  for (const table of [CERTS, SECRETS]) {\n    await rejectRows(\n      knex,\n      `${table} has more than one row for an authority, so it cannot be limited to one again`,\n      `SELECT count(*) - count(DISTINCT \"caId\") AS n FROM \"${table}\"`,\n    );\n  }\n  await alterOnline(knex, { tables: [CERTS], statements: [`DROP TRIGGER IF EXISTS ${STAND_IN} ON \"${CERTS}\"`] });\n  await knex.raw(`DROP FUNCTION IF EXISTS ${STAND_IN}()`);\n  for (const table of [CERTS, SECRETS]) {\n    const name = uniqueOf(table);\n    if (!(await hasConstraint(knex, table, name))) {\n      await buildIndex(knex, name, `\"${table}\" (\"caId\")`, true);\n      await alterOnline(knex, {\n        tables: [table],\n        statements: [`ALTER TABLE \"${table}\" ADD CONSTRAINT \"${name}\" UNIQUE USING INDEX \"${name}\"`],\n      });\n    }\n    await dropIndex(knex, indexOf(table));\n  }\n}",
+      "problem": "down restores the unique constraint on caId using `ADD CONSTRAINT ... UNIQUE USING INDEX`, which requires a fresh B-tree build while holding an exclusive lock on a live table and fails the online constraint of the rewrite; it also drops only the plain caId index while the unique-backed index remains, so an interrupted down leaves an unexpected index behind.",
+      "change": "Restore the unique constraint with `ADD CONSTRAINT UNIQUE (caId)` (Concurrently not supported for constraints, so keep it short-locked via alterOnline) and drop both the plain and unique-backed indexes in down, or mark the step non-resumable and document the exclusive lock."
+    },
+    {
+      "file": "target/certificate-ca-version/migrations/20240802181856_ca-cert-version-triggers.ts",
+      "quote": "name: \"ca_version_activate\",\n  table: CertificateAuthorityCert,\n  fires: `AFTER INSERT ON \"${CertificateAuthorityCert}\" FOR EACH ROW`,\n  body: `\n      UPDATE \"${CertificateAuthority}\" SET \"activeCaCertId\" = NEW.\"id\" WHERE \"id\" = NEW.\"caId\" AND \"activeCaCertId\" IS NULL;`",
+      "problem": "The activate trigger sets activeCaCertId only when it is NULL, so for an authority that already has an active certificate the renewed certificate is never recorded; combined with the README warning that the running release may find either version after a renewal, the active pointer can silently point at an old certificate.",
+      "change": "Change the trigger to update activeCaCertId to the newest inserted certificate whenever a row is inserted (or document that renew is unsupported until the old release is gone)."
+    },
+    {
+      "file": "target/certificate-ca-version/migrations/20240802181855_ca-cert-version.ts",
+      "quote": "const COLUMNS = [\n  { table: TableName.CertificateAuthority, column: \"activeCaCertId\", type: \"uuid\" },\n  { table: TableName.CertificateAuthorityCert, column: \"version\", type: \"integer\" },\n  { table: TableName.CertificateAuthorityCert, column: \"caSecretId\", type: \"uuid\" },\n  { table: TableName.Certificate, column: \"caCertId\", type: \"uuid\" },\n];",
+      "problem": "The migration adds activeCaCertId without a foreign key (the FK comes in step 6), so nothing guarantees the column references an existing certificate until step 6 runs, leaving a window where the running release could write a dangling activeCaCertId.",
+      "change": "Add the foreign key for activeCaCertId in step 1 alongside the column, or mark step 1 as intentionally incomplete and keep the running release from writing activeCaCertId until step 6."
+    },
+    {
+      "file": "target/certificate-ca-version/migrations/20240802181857_ca-cert-version-backfill.ts",
+      "quote": "const fill = (table: string, set: string, where: string): BackfillPlan & { source: string } => ({\n  id: `ca-cert-version:${table}`,\n  source: table,\n  table: viewOf(table),\n  key: \"fillKey\",\n  set,\n  where,\n  batchSize: BATCH_SIZE,\n});",
+      "problem": "The backfill plan keys each fill on a different view name, but the progress table is keyed by `id` alone (`ca-cert-version:${table}`); if the backfill is interrupted and resumed, runBackfill trusts the recorded batch count and skips already-processed key ranges, so rows inserted after the interruption but before the resume can be skipped forever.",
+      "change": "Derive the resume key from the table's max id at the start of each up run and fail (or restart) if the table changed since the progress was recorded, so an interrupted backfill cannot silently skip newly inserted rows."
+    }
+  ]
+}

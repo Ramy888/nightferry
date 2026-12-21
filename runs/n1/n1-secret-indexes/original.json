@@ -1,0 +1,1019 @@
+{
+  "unit": "n1-secret-indexes",
+  "round": 1,
+  "sha": "6d876114c8289512b5fe171bc68c23c3b00879a6",
+  "judged": {
+    "target": "secret-indexes",
+    "sha": "6d876114c8289512b5fe171bc68c23c3b00879a6",
+    "rows": 1000000,
+    "verdict": "hurts",
+    "reasons": [
+      "create-secret was blocked for 632 ms (median of 3 runs), over the bound of 250 ms; writes waited on secrets (ShareLock)"
+    ],
+    "blockedMs": 631.825625,
+    "boundMs": 250,
+    "runs": [
+      {
+        "durationMs": 676.797458,
+        "baselineMaxMs": 19.362707999999998,
+        "longestBlockedWriteMs": 631.825625,
+        "writers": {
+          "create-secret": {
+            "attempts": 7,
+            "successes": 7,
+            "errors": {},
+            "maxMs": 631.624417,
+            "p50Ms": 0.6597499999998035,
+            "p99Ms": 631.624417
+          },
+          "update-secret": {
+            "attempts": 7,
+            "successes": 7,
+            "errors": {},
+            "maxMs": 631.825625,
+            "p50Ms": 0.36437500000010914,
+            "p99Ms": 631.825625
+          }
+        },
+        "locks": {
+          "secrets": {
+            "mode": "ShareLock",
+            "maxWaitMs": 610.323
+          }
+        },
+        "rewrittenTables": [],
+        "writerErrors": {},
+        "overlap": {
+          "old:create-secret": {
+            "attempts": 449,
+            "successes": 449,
+            "errors": {},
+            "maxMs": 5.279208999999355,
+            "p50Ms": 0.813333999999486,
+            "p99Ms": 1.436374999999316
+          },
+          "old:update-secret": {
+            "attempts": 449,
+            "successes": 449,
+            "errors": {},
+            "maxMs": 5.39483299999938,
+            "p50Ms": 0.6720840000007229,
+            "p99Ms": 1.3312089999999444
+          },
+          "new:create-secret": {
+            "attempts": 449,
+            "successes": 449,
+            "errors": {},
+            "maxMs": 5.348750000000109,
+            "p50Ms": 0.8301250000004075,
+            "p99Ms": 1.4099169999999503
+          },
+          "new:update-secret": {
+            "attempts": 449,
+            "successes": 449,
+            "errors": {},
+            "maxMs": 5.476457999999184,
+            "p50Ms": 0.668666999999914,
+            "p99Ms": 1.1536660000001575
+          }
+        },
+        "agree": [
+          {
+            "name": "secrets has no invalid index",
+            "count": 0
+          },
+          {
+            "name": "the first 1,000 rows seeded into secrets are still there",
+            "count": 0
+          },
+          {
+            "name": "every folderId in secrets exists in secret_folders",
+            "count": 0
+          },
+          {
+            "name": "a secret has a user exactly when it is personal",
+            "count": 0
+          }
+        ],
+        "lostWrites": [],
+        "rows": {
+          "secret_folders": 49,
+          "secrets": 1001193,
+          "users": 20
+        },
+        "schema": {
+          "secret_folders": {
+            "oid": 342418,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "secrets": {
+            "oid": 342424,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              },
+              "version": {
+                "number": 2,
+                "type": "integer",
+                "nullable": false,
+                "default": "1"
+              },
+              "type": {
+                "number": 3,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": "'shared'::character varying"
+              },
+              "secretBlindIndex": {
+                "number": 4,
+                "type": "text",
+                "nullable": true,
+                "default": null
+              },
+              "secretKeyCiphertext": {
+                "number": 5,
+                "type": "text",
+                "nullable": false,
+                "default": null
+              },
+              "secretKeyIV": {
+                "number": 6,
+                "type": "text",
+                "nullable": false,
+                "default": null
+              },
+              "secretKeyTag": {
+                "number": 7,
+                "type": "text",
+                "nullable": false,
+                "default": null
+              },
+              "secretValueCiphertext": {
+                "number": 8,
+                "type": "text",
+                "nullable": false,
+                "default": null
+              },
+              "secretValueIV": {
+                "number": 9,
+                "type": "text",
+                "nullable": false,
+                "default": null
+              },
+              "secretValueTag": {
+                "number": 10,
+                "type": "text",
+                "nullable": false,
+                "default": null
+              },
+              "secretCommentCiphertext": {
+                "number": 11,
+                "type": "text",
+                "nullable": true,
+                "default": null
+              },
+              "secretCommentIV": {
+                "number": 12,
+                "type": "text",
+                "nullable": true,
+                "default": null
+              },
+              "secretCommentTag": {
+                "number": 13,
+                "type": "text",
+                "nullable": true,
+                "default": null
+              },
+              "secretReminderNote": {
+                "number": 14,
+                "type": "character varying(255)",
+                "nullable": true,
+                "default": null
+              },
+              "secretReminderRepeatDays": {
+                "number": 15,
+                "type": "integer",
+                "nullable": true,
+                "default": null
+              },
+              "skipMultilineEncoding": {
+                "number": 16,
+                "type": "boolean",
+                "nullable": true,
+                "default": "false"
+              },
+              "algorithm": {
+                "number": 17,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": "'aes-256-gcm'::character varying"
+              },
+              "keyEncoding": {
+                "number": 18,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": "'utf8'::character varying"
+              },
+              "metadata": {
+                "number": 19,
+                "type": "jsonb",
+                "nullable": true,
+                "default": null
+              },
+              "userId": {
+                "number": 20,
+                "type": "uuid",
+                "nullable": true,
+                "default": null
+              },
+              "folderId": {
+                "number": 21,
+                "type": "uuid",
+                "nullable": false,
+                "default": null
+              },
+              "createdAt": {
+                "number": 22,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "updatedAt": {
+                "number": 23,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              },
+              {
+                "definition": "btree (\"secretBlindIndex\")",
+                "unique": false,
+                "valid": true
+              },
+              {
+                "definition": "btree (\"folderId\", \"userId\")",
+                "unique": false,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"userId\") REFERENCES users(id) ON DELETE CASCADE",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"folderId\") REFERENCES secret_folders(id) ON DELETE CASCADE",
+                "validated": true
+              }
+            ],
+            "triggers": [
+              {
+                "definition": "BEFORE UPDATE ON public.secrets FOR EACH ROW EXECUTE FUNCTION on_update_timestamp()",
+                "enabled": true
+              }
+            ]
+          },
+          "users": {
+            "oid": 342412,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          }
+        },
+        "outcome": {
+          "status": "completed"
+        },
+        "inserted": {
+          "secrets": 905
+        }
+      },
+      {
+        "durationMs": 694.4131670000006,
+        "baselineMaxMs": 12.217375000000175,
+        "longestBlockedWriteMs": 658.8301670000001,
+        "writers": {
+          "create-secret": {
+            "attempts": 8,
+            "successes": 8,
+            "errors": {},
+            "maxMs": 658.8301670000001,
+            "p50Ms": 0.5368749999997817,
+            "p99Ms": 658.8301670000001
+          },
+          "update-secret": {
+            "attempts": 8,
+            "successes": 8,
+            "errors": {},
+            "maxMs": 658.3708750000005,
+            "p50Ms": 0.3452919999999722,
+            "p99Ms": 658.3708750000005
+          }
+        },
+        "locks": {
+          "secrets": {
+            "mode": "ShareLock",
+            "maxWaitMs": 639.74
+          }
+        },
+        "rewrittenTables": [],
+        "writerErrors": {},
+        "overlap": {
+          "old:create-secret": {
+            "attempts": 443,
+            "successes": 443,
+            "errors": {},
+            "maxMs": 9.113250000000335,
+            "p50Ms": 0.853291999999783,
+            "p99Ms": 1.7359169999999722
+          },
+          "old:update-secret": {
+            "attempts": 445,
+            "successes": 445,
+            "errors": {},
+            "maxMs": 8.155416999999943,
+            "p50Ms": 0.6493329999993875,
+            "p99Ms": 1.6527920000007725
+          },
+          "new:create-secret": {
+            "attempts": 443,
+            "successes": 443,
+            "errors": {},
+            "maxMs": 8.938500000000204,
+            "p50Ms": 0.8607089999986783,
+            "p99Ms": 1.7785409999996773
+          },
+          "new:update-secret": {
+            "attempts": 445,
+            "successes": 445,
+            "errors": {},
+            "maxMs": 21.144082999999227,
+            "p50Ms": 0.6869589999987511,
+            "p99Ms": 2.170125000000553
+          }
+        },
+        "agree": [
+          {
+            "name": "secrets has no invalid index",
+            "count": 0
+          },
+          {
+            "name": "the first 1,000 rows seeded into secrets are still there",
+            "count": 0
+          },
+          {
+            "name": "every folderId in secrets exists in secret_folders",
+            "count": 0
+          },
+          {
+            "name": "a secret has a user exactly when it is personal",
+            "count": 0
+          }
+        ],
+        "lostWrites": [],
+        "rows": {
+          "secret_folders": 49,
+          "secrets": 1001199,
+          "users": 20
+        },
+        "schema": {
+          "secret_folders": {
+            "oid": 342418,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "secrets": {
+            "oid": 342424,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              },
+              "version": {
+                "number": 2,
+                "type": "integer",
+                "nullable": false,
+                "default": "1"
+              },
+              "type": {
+                "number": 3,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": "'shared'::character varying"
+              },
+              "secretBlindIndex": {
+                "number": 4,
+                "type": "text",
+                "nullable": true,
+                "default": null
+              },
+              "secretKeyCiphertext": {
+                "number": 5,
+                "type": "text",
+                "nullable": false,
+                "default": null
+              },
+              "secretKeyIV": {
+                "number": 6,
+                "type": "text",
+                "nullable": false,
+                "default": null
+              },
+              "secretKeyTag": {
+                "number": 7,
+                "type": "text",
+                "nullable": false,
+                "default": null
+              },
+              "secretValueCiphertext": {
+                "number": 8,
+                "type": "text",
+                "nullable": false,
+                "default": null
+              },
+              "secretValueIV": {
+                "number": 9,
+                "type": "text",
+                "nullable": false,
+                "default": null
+              },
+              "secretValueTag": {
+                "number": 10,
+                "type": "text",
+                "nullable": false,
+                "default": null
+              },
+              "secretCommentCiphertext": {
+                "number": 11,
+                "type": "text",
+                "nullable": true,
+                "default": null
+              },
+              "secretCommentIV": {
+                "number": 12,
+                "type": "text",
+                "nullable": true,
+                "default": null
+              },
+              "secretCommentTag": {
+                "number": 13,
+                "type": "text",
+                "nullable": true,
+                "default": null
+              },
+              "secretReminderNote": {
+                "number": 14,
+                "type": "character varying(255)",
+                "nullable": true,
+                "default": null
+              },
+              "secretReminderRepeatDays": {
+                "number": 15,
+                "type": "integer",
+                "nullable": true,
+                "default": null
+              },
+              "skipMultilineEncoding": {
+                "number": 16,
+                "type": "boolean",
+                "nullable": true,
+                "default": "false"
+              },
+              "algorithm": {
+                "number": 17,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": "'aes-256-gcm'::character varying"
+              },
+              "keyEncoding": {
+                "number": 18,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": "'utf8'::character varying"
+              },
+              "metadata": {
+                "number": 19,
+                "type": "jsonb",
+                "nullable": true,
+                "default": null
+              },
+              "userId": {
+                "number": 20,
+                "type": "uuid",
+                "nullable": true,
+                "default": null
+              },
+              "folderId": {
+                "number": 21,
+                "type": "uuid",
+                "nullable": false,
+                "default": null
+              },
+              "createdAt": {
+                "number": 22,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "updatedAt": {
+                "number": 23,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              },
+              {
+                "definition": "btree (\"secretBlindIndex\")",
+                "unique": false,
+                "valid": true
+              },
+              {
+                "definition": "btree (\"folderId\", \"userId\")",
+                "unique": false,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"userId\") REFERENCES users(id) ON DELETE CASCADE",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"folderId\") REFERENCES secret_folders(id) ON DELETE CASCADE",
+                "validated": true
+              }
+            ],
+            "triggers": [
+              {
+                "definition": "BEFORE UPDATE ON public.secrets FOR EACH ROW EXECUTE FUNCTION on_update_timestamp()",
+                "enabled": true
+              }
+            ]
+          },
+          "users": {
+            "oid": 342412,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          }
+        },
+        "outcome": {
+          "status": "completed"
+        },
+        "inserted": {
+          "secrets": 894
+        }
+      },
+      {
+        "durationMs": 425.22929099999965,
+        "baselineMaxMs": 3.10924999999952,
+        "longestBlockedWriteMs": 395.20708399999967,
+        "writers": {
+          "create-secret": {
+            "attempts": 7,
+            "successes": 7,
+            "errors": {},
+            "maxMs": 395.20708399999967,
+            "p50Ms": 0.5602909999997792,
+            "p99Ms": 395.20708399999967
+          },
+          "update-secret": {
+            "attempts": 8,
+            "successes": 8,
+            "errors": {},
+            "maxMs": 392.1727920000012,
+            "p50Ms": 0.3250420000003942,
+            "p99Ms": 392.1727920000012
+          }
+        },
+        "locks": {
+          "secrets": {
+            "mode": "ShareLock",
+            "maxWaitMs": 393.139
+          }
+        },
+        "rewrittenTables": [],
+        "writerErrors": {},
+        "overlap": {
+          "old:create-secret": {
+            "attempts": 450,
+            "successes": 450,
+            "errors": {},
+            "maxMs": 7.543416000000434,
+            "p50Ms": 0.8982920000016748,
+            "p99Ms": 1.448500000002241
+          },
+          "old:update-secret": {
+            "attempts": 451,
+            "successes": 451,
+            "errors": {},
+            "maxMs": 7.650250000002416,
+            "p50Ms": 0.7112919999999576,
+            "p99Ms": 1.3846669999984442
+          },
+          "new:create-secret": {
+            "attempts": 450,
+            "successes": 450,
+            "errors": {},
+            "maxMs": 7.574000000000524,
+            "p50Ms": 0.9103329999998095,
+            "p99Ms": 1.4404999999969732
+          },
+          "new:update-secret": {
+            "attempts": 451,
+            "successes": 451,
+            "errors": {},
+            "maxMs": 7.575208999998722,
+            "p50Ms": 0.6726659999985714,
+            "p99Ms": 1.4633329999996931
+          }
+        },
+        "agree": [
+          {
+            "name": "secrets has no invalid index",
+            "count": 0
+          },
+          {
+            "name": "the first 1,000 rows seeded into secrets are still there",
+            "count": 0
+          },
+          {
+            "name": "every folderId in secrets exists in secret_folders",
+            "count": 0
+          },
+          {
+            "name": "a secret has a user exactly when it is personal",
+            "count": 0
+          }
+        ],
+        "lostWrites": [],
+        "rows": {
+          "secret_folders": 49,
+          "secrets": 1001207,
+          "users": 20
+        },
+        "schema": {
+          "secret_folders": {
+            "oid": 342418,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "secrets": {
+            "oid": 342424,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              },
+              "version": {
+                "number": 2,
+                "type": "integer",
+                "nullable": false,
+                "default": "1"
+              },
+              "type": {
+                "number": 3,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": "'shared'::character varying"
+              },
+              "secretBlindIndex": {
+                "number": 4,
+                "type": "text",
+                "nullable": true,
+                "default": null
+              },
+              "secretKeyCiphertext": {
+                "number": 5,
+                "type": "text",
+                "nullable": false,
+                "default": null
+              },
+              "secretKeyIV": {
+                "number": 6,
+                "type": "text",
+                "nullable": false,
+                "default": null
+              },
+              "secretKeyTag": {
+                "number": 7,
+                "type": "text",
+                "nullable": false,
+                "default": null
+              },
+              "secretValueCiphertext": {
+                "number": 8,
+                "type": "text",
+                "nullable": false,
+                "default": null
+              },
+              "secretValueIV": {
+                "number": 9,
+                "type": "text",
+                "nullable": false,
+                "default": null
+              },
+              "secretValueTag": {
+                "number": 10,
+                "type": "text",
+                "nullable": false,
+                "default": null
+              },
+              "secretCommentCiphertext": {
+                "number": 11,
+                "type": "text",
+                "nullable": true,
+                "default": null
+              },
+              "secretCommentIV": {
+                "number": 12,
+                "type": "text",
+                "nullable": true,
+                "default": null
+              },
+              "secretCommentTag": {
+                "number": 13,
+                "type": "text",
+                "nullable": true,
+                "default": null
+              },
+              "secretReminderNote": {
+                "number": 14,
+                "type": "character varying(255)",
+                "nullable": true,
+                "default": null
+              },
+              "secretReminderRepeatDays": {
+                "number": 15,
+                "type": "integer",
+                "nullable": true,
+                "default": null
+              },
+              "skipMultilineEncoding": {
+                "number": 16,
+                "type": "boolean",
+                "nullable": true,
+                "default": "false"
+              },
+              "algorithm": {
+                "number": 17,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": "'aes-256-gcm'::character varying"
+              },
+              "keyEncoding": {
+                "number": 18,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": "'utf8'::character varying"
+              },
+              "metadata": {
+                "number": 19,
+                "type": "jsonb",
+                "nullable": true,
+                "default": null
+              },
+              "userId": {
+                "number": 20,
+                "type": "uuid",
+                "nullable": true,
+                "default": null
+              },
+              "folderId": {
+                "number": 21,
+                "type": "uuid",
+                "nullable": false,
+                "default": null
+              },
+              "createdAt": {
+                "number": 22,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "updatedAt": {
+                "number": 23,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              },
+              {
+                "definition": "btree (\"secretBlindIndex\")",
+                "unique": false,
+                "valid": true
+              },
+              {
+                "definition": "btree (\"folderId\", \"userId\")",
+                "unique": false,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"userId\") REFERENCES users(id) ON DELETE CASCADE",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"folderId\") REFERENCES secret_folders(id) ON DELETE CASCADE",
+                "validated": true
+              }
+            ],
+            "triggers": [
+              {
+                "definition": "BEFORE UPDATE ON public.secrets FOR EACH ROW EXECUTE FUNCTION on_update_timestamp()",
+                "enabled": true
+              }
+            ]
+          },
+          "users": {
+            "oid": 342412,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          }
+        },
+        "outcome": {
+          "status": "completed"
+        },
+        "inserted": {
+          "secrets": 907
+        }
+      }
+    ],
+    "startedAt": "2026-12-21T02:58:18.657Z",
+    "finishedAt": "2026-12-21T02:58:38.192Z",
+    "missing": [],
+    "loosened": [],
+    "destroyed": []
+  }
+}

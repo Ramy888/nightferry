@@ -1,0 +1,30 @@
+{
+  "unit": "n1-certificate-expiry-index",
+  "round": 1,
+  "sha": "bbcaca723eeafc6c1e800ce12fa1774159efce53",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "verdict": "send_back",
+  "sentBack": true,
+  "findings": [
+    {
+      "file": "target/certificate-expiry-index/migrations/20260316124623_certificate-cleanup.ts",
+      "quote": "export const config = { transaction: false };",
+      "problem": "The migration exports config = { transaction: false }, but nothing in the diff shows the migration runner honors it; if Knex wraps the migration in a transaction anyway, CREATE INDEX CONCURRENTLY would fail and there is no guard for that.",
+      "change": "Confirm the project's runner honors the config.transaction flag, or add an explicit guard that aborts with a clear error if the migration is running inside a transaction."
+    },
+    {
+      "file": "target/certificate-expiry-index/README.md",
+      "quote": "Nothing is renamed or dropped, and neither release writes to the new table, so no contract step is needed.",
+      "problem": "This is an unsupported claim: writers.ts is not shown in the diff, so nothing here verifies that neither release reads or writes certificate_cleanup_configs or the index; it is presented as fact rather than something the change demonstrates.",
+      "change": "Either point to the writers evidence that no release touches the new table/index, or remove the claim and state that contract compatibility remains to be verified against writers.ts."
+    }
+  ],
+  "dropped": [
+    {
+      "file": "target/certificate-expiry-index/migrations/20260316124623_certificate-cleanup.ts",
+      "quote": "// SHARE UPDATE EXCLUSIVE, which lets writes go on, also while it is waited for. A lock_timeout here would only leave an invalid index behind, which ensureIndex rebuilds on the next run.",
+      "problem": "The comment lies: CREATE INDEX CONCURRENTLY takes SHARE UPDATE EXCLUSIVE on the table, but SHARE UPDATE EXCLUSIVE does not conflict with ROW EXCLUSIVE (ordinary INSERT/UPDATE/DELETE), so the build cannot be blocked by those writes; the comment implies a lock conflict that does not exist.",
+      "change": "Replace the comment with an accurate description: ordinary writes take ROW EXCLUSIVE and do not block CREATE INDEX CONCURRENTLY; only conflicting locks (SHARE UPDATE EXCLUSIVE and above) block it, and the index build itself never blocks writes."
+    }
+  ]
+}

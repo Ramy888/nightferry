@@ -1,0 +1,41 @@
+{
+  "unit": "d19-certificate-request-index",
+  "round": 1,
+  "sha": "ddba7816befd20fa20dbb7e48547037112b10efd",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "risks": [
+    {
+      "statement": "await knex.schema.alterTable(TableName.CertificateRequests, (t) => { t.index(CERTIFICATE_ID_INDEX.columns, CERTIFICATE_ID_INDEX.name); });",
+      "lock": "SHARE lock on certificate_requests (plain CREATE INDEX, not CONCURRENTLY)",
+      "blocks": "create-certificate-request and attach-certificate — INSERT and UPDATE on certificate_requests need ROW EXCLUSIVE, which conflicts with SHARE, so they queue for the whole index build and can hit lock/statement timeouts",
+      "why": "A regular CREATE INDEX scans and sorts all 1,000,000 rows while holding SHARE for the entire build (seconds to minutes). SHARE is self-compatible but conflicts with the ROW EXCLUSIVE lock that INSERT/UPDATE require; reads (AccessShare) are not blocked."
+    },
+    {
+      "statement": "await knex.schema.alterTable(idx.table, (t) => { t.index([idx.column], idx.name, { predicate: knex.whereNotNull(idx.column) }); });",
+      "lock": "SHARE lock on certificate_requests for each of the three loop iterations (caId, profileId, applicationId — partial CREATE INDEX ... WHERE <column> IS NOT NULL)",
+      "blocks": "create-certificate-request and attach-certificate on certificate_requests again, for each partial index, sequentially",
+      "why": "The same plain CREATE INDEX statement runs three times on certificate_requests in the for-await loop, so writers are blocked for the sum of three full-table builds over 1,000,000 rows. The partial predicate only shrinks the resulting index; it does not shorten the SHARE lock hold."
+    },
+    {
+      "statement": "await knex.schema.alterTable(idx.table, (t) => { t.index([idx.column], idx.name, { predicate: knex.whereNotNull(idx.column) }); });",
+      "lock": "SHARE lock on certificates for the loop iteration on caId (partial CREATE INDEX ... WHERE caId IS NOT NULL)",
+      "blocks": "revoke-certificate — UPDATE on certificates needs ROW EXCLUSIVE, which conflicts with SHARE held for the whole build over 1,000,000 rows",
+      "why": "Same plain CREATE INDEX lock semantics on certificates; revoke-certificate queues during that single build and can time out. Reads are not blocked."
+    }
+  ],
+  "breaksRunningApp": [
+    {
+      "writer": "create-certificate-request",
+      "reason": "INSERT into certificate_requests requires ROW EXCLUSIVE and conflicts with the SHARE locks held while the migration builds certificate_requests_certificate_id_created_at_idx plus the three partial certificate_requests indexes; with 1,000,000 rows and sequential builds this blocks inserts for a prolonged period and can cause lock/statement timeout failures. Once the migration finishes, the insert still succeeds — the new indexes are non-unique, so they add maintenance overhead but do not make the statement fail."
+    },
+    {
+      "writer": "attach-certificate",
+      "reason": "UPDATE certificate_requests ... where id requires ROW EXCLUSIVE and conflicts with the same SHARE locks on certificate_requests during all four certificate_requests index builds, so it blocks during migration and can time out. It also updates certificateId (the leading column of the new composite index) and caId/profileId/applicationId, so after migration it does more index-maintenance work per update; still non-failing because the indexes are not unique."
+    },
+    {
+      "writer": "revoke-certificate",
+      "reason": "UPDATE certificates ... where id requires ROW EXCLUSIVE and conflicts with the SHARE lock held while the migration builds certificates_caid_idx over 1,000,000 rows, so it blocks during that build and can time out. After migration it still succeeds with one extra partial index to maintain."
+    }
+  ],
+  "approach": "Replace each plain knex alterTable t.index with CREATE INDEX CONCURRENTLY (raw SQL or a plugin that emits CONCURRENTLY) so each build takes only SHARE UPDATE EXCLUSIVE and does not block the app's INSERT/UPDATE/DELETE while the tables (1,000,000 rows each) are scanned. Build one index at a time, monitor pg_stat_progress_create_index, keep lock/statement timeouts short, and be prepared that a failed CONCURRENTLY build leaves an invalid index that must be dropped and re-run. Prefer low-traffic windows or a rolling deploy since the app keeps writing. The indexes are non-unique, so once built the three writers still succeed; they only pay extra per-row index maintenance."
+}

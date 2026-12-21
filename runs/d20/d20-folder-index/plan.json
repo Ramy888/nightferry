@@ -1,0 +1,22 @@
+{
+  "unit": "d20-folder-index",
+  "round": 1,
+  "sha": "07cd1445574dc2801fd2b6044ad0aed12f2a70ec",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "risks": [
+    {
+      "statement": "t.index([\"parentId\", \"name\"]);",
+      "lock": "SHARE on \"secret_folders\" (via CREATE INDEX)",
+      "blocks": "create-folder (INSERT) and update-folder (UPDATE) on \"secret_folders\"; any statement needing ROW EXCLUSIVE or stronger",
+      "why": "A regular PostgreSQL CREATE INDEX takes a SHARE lock and scans the whole table to build the b-tree. On secret_folders with 1,000,000 rows the lock is held for the entire build (seconds to minutes). SHARE conflicts with the ROW EXCLUSIVE lock taken by INSERT and UPDATE, so both app writers queue and may time out while the index builds."
+    },
+    {
+      "statement": "t.dropIndex([\"parentId\", \"name\"]);",
+      "lock": "ACCESS EXCLUSIVE on \"secret_folders\" (via DROP INDEX)",
+      "blocks": "all access to \"secret_folders\", including create-folder, update-folder, and reads",
+      "why": "DROP INDEX requires ACCESS EXCLUSIVE. Although it is usually fast (metadata only), it briefly blocks every statement on the table while it runs."
+    }
+  ],
+  "breaksRunningApp": [],
+  "approach": "Replace the plain t.index() / t.dropIndex() with CONCURRENTLY variants issued via knex.raw (e.g. CREATE INDEX CONCURRENTLY ... ON \\\"secret_folders\\\" (\\\"parentId\\\", \\\"name\\\")) so the migration takes only SHARE UPDATE EXCLUSIVE / does not block INSERT and UPDATE during the multi-second scan of 1M rows. Do not run CONCURRENTLY inside a transaction block, check index existence before dropping in down, and consider a lock_timeout or off-peak window. After the migration finishes, neither create-folder nor update-folder fails because the added index is non-unique."
+}

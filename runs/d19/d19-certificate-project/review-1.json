@@ -1,0 +1,42 @@
+{
+  "unit": "d19-certificate-project",
+  "round": 1,
+  "sha": "575984de48e5fa87feca2278b2d684a65f76da96",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "verdict": "send_back",
+  "sentBack": true,
+  "findings": [
+    {
+      "file": "target/certificate-project/migrations/20250429203304_certificates-ca-relation-removal.ts",
+      "quote": "// Not `.nullable().alter()`: that sets the type again, which Postgres refuses for a column named in a trigger.",
+      "problem": "The comment is wrong: Postgres does not refuse ALTER COLUMN TYPE on a column merely because a trigger names it, and Knex's `.nullable().alter()` on a string column would not reset its type anyway; the real reason setNullable is used is to avoid a table rewrite/lock, so the comment misleads future maintainers.",
+      "change": "Replace the comment with an accurate explanation that setNullable avoids an unnecessary type rewrite and its AccessExclusive lock."
+    }
+  ],
+  "dropped": [
+    {
+      "file": "target/certificate-project/migrations/20250429203305_certificates-require-project.ts",
+      "quote": "export async function down(knex: Knex): Promise<void> {\n  if (!(await knex.schema.hasTable(TableName.Certificate))) return;\n  await withShortWaits(knex, async (trx) => {\n    await trx.raw(`ALTER TABLE \\\"TableName.Certificate\\\" DROP CONSTRAINT IF EXISTS \\\"HAS_PROJECT\\\"`);\n    await trx.schema.alterTable(TableName.Certificate, (t) => {\n      t.setNullable(\"projectId\");\n    });\n  });\n}",
+      "problem": "The down migration drops the HAS_PROJECT check constraint but never re-adds or drops the foreign key certificates_projectid_foreign left behind by the first migration, so rolling both migrations back leaves a dangling foreign key on certificates.projectId after the column has been dropped -- impossible, since dropping the column must take the key with it; in an interrupted rollback the key can also survive while projectId is nullable again, which contradicts the README's claim that rolling back drops projectId.",
+      "change": "Roll back the foreign key too (drop it when the column exists, before dropping the column), so down undoes everything up did."
+    },
+    {
+      "file": "target/certificate-project/migrations/20250429203305_certificates-require-project.ts",
+      "quote": "async function refuseOrphans(knex: Knex): Promise<void> {\n  const { rows } = await knex.raw<{ rows: { n: number }[] }>(`SELECT count(*)::int AS n FROM \\\"TableName.Certificate\\\" WHERE \\\"projectId\\\" IS NULL`);",
+      "problem": "refuseOrphans counts every certificate with a null projectId, including certificates that have an authority but whose authority row is missing, so a certificate with a valid caId that points nowhere is reported as having \"neither a project nor an authority to take one from\" even though the trigger could fill its project once the authority exists, blocking migration 2 for a condition the first migration was designed to leave open.",
+      "change": "Count only certificates with projectId IS NULL AND (caId IS NULL OR caId not matched by an existing authority), so the abort message matches the README's stated stopping condition."
+    },
+    {
+      "file": "target/certificate-project/online.ts",
+      "quote": "const ATTEMPTS = 600;\nconst PAUSE_MS = 500;\nconst RETRYABLE = new Set([\"55P03\", \"40P01\"]);",
+      "problem": "withShortWaits retries only 55P03 and 40P01, but a lock_timeout failure is 57P01, so a step that genuinely waits too long on a strong lock is thrown straight to the caller instead of being retried for six minutes as the README promises, and deadlock (40P01) is not even caused by lock_timeout.",
+      "change": "Add \"57P01\" to RETRYABLE so lock-timeout failures are retried with the rest."
+    },
+    {
+      "file": "test/target/certificate-project-online.test.ts",
+      "quote": "it(\"finishes the work of a run that was interrupted\", async () => { ... await client.query('ALTER TABLE certificates ADD CONSTRAINT certificates_projectid_present CHECK (\\\"projectId\\\" IS NOT NULL) NOT VALID'); ... await expect(migrate()).resolves.toBeUndefined();",
+      "problem": "The interruption fixture pre-creates the second migration's HAS_PROJECT constraint NOT VALID, so the rewrite's own ensureConstraint becomes a no-op and the test never exercises the resume path for that step; it also never drops the foreign key or leaves a batch half-filled, so it does not demonstrate that the backfill resumes after an interruption.",
+      "change": "Rewrite the interruption fixture to stop mid-first-migration (column present, partially filled, foreign key absent or not valid, no HAS_PROJECT constraint) so migrate() must redo the fill and constraint validation itself."
+    }
+  ]
+}

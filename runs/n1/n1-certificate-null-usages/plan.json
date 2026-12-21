@@ -1,0 +1,31 @@
+{
+  "unit": "n1-certificate-null-usages",
+  "round": 1,
+  "sha": "53ce3cfa47c176db019e0b32eaa7296b858dac2a",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "risks": [
+    {
+      "statement": "if (!(await knex.schema.hasColumn(TableName.Certificate, \"extendedKeyUsages\"))) return;",
+      "lock": "AccessShareLock on \"certificates\" (very brief)",
+      "blocks": "only AccessExclusiveLock operations; normal app writes are not blocked",
+      "why": "hasColumn runs a quick catalog query and releases the lock immediately, so on the 1,000,000-row certificates table it adds negligible contention."
+    },
+    {
+      "statement": "await knex.raw(\n    `UPDATE \"${TableName.Certificate}\" SET \"extendedKeyUsages\" = array_remove(\"extendedKeyUsages\", NULL::text) WHERE array_position(\"extendedKeyUsages\", NULL::text) IS NOT NULL`\n  );",
+      "lock": "ROW EXCLUSIVE on \"certificates\" held until the migration transaction commits, plus row-level exclusive locks on every row whose extendedKeyUsages contains a NULL",
+      "blocks": "revoke-certificate and assign-certificate when they target a row the migration is still updating (they wait on the row lock); long scan/update on 1M rows bloats the table, generates heavy WAL, and holds the migration snapshot",
+      "why": "The UPDATE runs inside the migration transaction, so its ROW EXCLUSIVE table lock and all row locks are held for the whole migration, not per-statement. The WHERE clause limits rewrites to rows that actually contain NULLs, but if many rows contain NULLs the migration scans/updates many rows and blocks app updates to those rows until commit. INSERTs (issue-certificate, import-certificate) take the same compatible ROW EXCLUSIVE table lock and touch brand-new rows, so they are not blocked at lock level, though they compete for I/O/WAL."
+    }
+  ],
+  "breaksRunningApp": [
+    {
+      "writer": "revoke-certificate",
+      "reason": "UPDATE \"certificates\" SET \"status\" ... WHERE (\"id\" = $4) blocks on the row lock if the migration is still updating that row (row contains a NULL in extendedKeyUsages), waiting until the migration transaction commits; can fail if statement_timeout/lock_timeout is hit."
+    },
+    {
+      "writer": "assign-certificate",
+      "reason": "UPDATE \"certificates\" SET \"applicationId\" ... WHERE (\"id\" = $2) blocks on the row lock if the migration is still updating that row (row contains a NULL in extendedKeyUsages), waiting until the migration transaction commits; can fail if statement_timeout/lock_timeout is hit."
+    }
+  ],
+  "approach": "Run the NULL cleanup outside the app's critical path in small batched updates, each in its own short transaction, looping until no NULLs remain, so row locks and the table lock are held only briefly and revoke/assign writers are never blocked for long. Because the migration only cleans data and never drops, renames, or constrains the extendedKeyUsages column, no app statement fails after it completes; if you later add a NOT NULL constraint, validate it separately rather than with a blocking lock."
+}

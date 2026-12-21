@@ -1,0 +1,37 @@
+{
+  "unit": "n1-metadata-certificate",
+  "round": 1,
+  "sha": "d39b17463ed9fda06822e90dc24831b860be0430",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "risks": [
+    {
+      "statement": "await knex.schema.alterTable(TableName.ResourceMetadata, (tb) => {\n      tb.uuid(\"certificateId\");\n      tb.foreign(\"certificateId\").references(\"id\").inTable(TableName.Certificate).onDelete(\"CASCADE\");\n      tb.index(\"certificateId\");\n    });",
+      "lock": "ALTER TABLE on resource_metadata (ADD COLUMN/ADD CONSTRAINT) holds at least SHARE ROW EXCLUSIVE while validating against the 1,000,000-row table, and tb.index(\"certificateId\") issues CREATE INDEX which takes SHARE on resource_metadata; each lock is held for the full statement duration.",
+      "blocks": "add-secret-metadata: insert into \"resource_metadata\" (\"key\", \"orgId\", \"secretId\", \"value\") values ($1, $2, $3, $4) returning *",
+      "why": "INSERT takes ROW EXCLUSIVE on resource_metadata, which conflicts with SHARE/SHARE ROW EXCLUSIVE held by the ALTER TABLE and CREATE INDEX. With 1M rows each statement holds its lock for a noticeable time, and several statements run sequentially, so inserts queue, latency spikes, and statements can time out rather than simply wait."
+    },
+    {
+      "statement": "await knex.schema.alterTable(TableName.ResourceMetadata, (tb) => {\n      tb.uuid(\"certificateId\");\n      tb.foreign(\"certificateId\").references(\"id\").inTable(TableName.Certificate).onDelete(\"CASCADE\");\n      tb.index(\"certificateId\");\n    });",
+      "lock": "ADD FOREIGN KEY ... references \"id\" in TableName.Certificate takes SHARE ROW EXCLUSIVE on the referenced certificates table (2,000 rows) for the whole constraint-validation statement.",
+      "blocks": "revoke-certificate: update \"certificates\" set \"status\" = $1, \"revokedAt\" = $2, \"revocationReason\" = $3 where (\"id\" = $4) returning *",
+      "why": "UPDATE on certificates takes ROW EXCLUSIVE, which conflicts with SHARE ROW EXCLUSIVE required to add/validate the foreign key, so revokes block for the duration of the constraint build."
+    },
+    {
+      "statement": "await knex.schema.alterTable(TableName.ResourceMetadata, (tb) => {\n      tb.uuid(\"certificateRequestId\");\n      tb.datetime(\"certificateRequestCreatedAt\");\n      tb.foreign([\"certificateRequestId\", \"certificateRequestCreatedAt\"])\n        .references([\"id\", \"createdAt\"])\n        .inTable(TableName.CertificateRequests)\n        .onDelete(\"CASCADE\");\n      tb.index(\"certificateRequestId\");\n    });",
+      "lock": "ALTER TABLE on resource_metadata (ADD COLUMN/ADD CONSTRAINT) holds at least SHARE ROW EXCLUSIVE while validating against the 1,000,000-row table, tb.index(\"certificateRequestId\") issues CREATE INDEX taking SHARE on resource_metadata, and ADD FOREIGN KEY ... references CertificateRequests takes SHARE ROW EXCLUSIVE on certificate_requests (2,000 rows); each held for the full statement duration.",
+      "blocks": "add-secret-metadata: insert into \"resource_metadata\" (\"key\", \"orgId\", \"secretId\", \"value\") values ($1, $2, $3, $4) returning *",
+      "why": "INSERT takes ROW EXCLUSIVE on resource_metadata and conflicts with the SHARE/SHARE ROW EXCLUSIVE locks of the second ALTER TABLE/CREATE INDEX, extending the write outage on the hot 1M-row table; the composite FK also validates existing resource_metadata rows."
+    }
+  ],
+  "breaksRunningApp": [
+    {
+      "writer": "add-secret-metadata",
+      "reason": "Its INSERT into resource_metadata takes ROW EXCLUSIVE and is blocked by the SHARE/SHARE ROW EXCLUSIVE locks held by the ALTER TABLE ADD COLUMN/ADD CONSTRAINT and CREATE INDEX statements on resource_metadata; each lock is held for the full statement duration while scanning/validating the 1,000,000-row table, and multiple such statements run sequentially, causing sustained write latency, queuing, and potential statement timeouts."
+    },
+    {
+      "writer": "revoke-certificate",
+      "reason": "Its UPDATE on certificates takes ROW EXCLUSIVE and is blocked by the SHARE ROW EXCLUSIVE lock that ADD FOREIGN KEY ... references certificate holds on the referenced certificates table while the foreign key is validated."
+    }
+  ],
+  "approach": "Do not run these as plain ALTER TABLE/CREATE INDEX on the live database. Make the change online: add the nullable columns first (fast catalog-only change), then create indexes CONCURRENTLY on resource_metadata so they do not block writes, and add the foreign keys with NOT VALID followed by a separate VALIDATE CONSTRAINT instead of a validating ADD FOREIGN KEY. Split into small migrations, verify each step, and backfill the new nullable columns afterward with batched updates. This keeps add-secret-metadata and revoke-certificate from being blocked by long-held exclusive locks on the 1,000,000-row resource_metadata table."
+}

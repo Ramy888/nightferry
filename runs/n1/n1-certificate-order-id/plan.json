@@ -1,0 +1,49 @@
+{
+  "unit": "n1-certificate-order-id",
+  "round": 1,
+  "sha": "f07607f94197dc15f478106d39e51d9985a4e0ec",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "risks": [
+    {
+      "statement": "await knex.schema.alterTable(TableName.Certificate, (t) => {\n    t.uuid(\"orderId\").nullable();\n  });",
+      "lock": "ACCESS EXCLUSIVE (ADD COLUMN — catalog-only and fast, but held for the entire migration because Knex wraps the migration in one transaction)",
+      "blocks": "issue-certificate (INSERT) and revoke-certificate (UPDATE) on \"certificates\" — ACCESS EXCLUSIVE conflicts with ROW EXCLUSIVE, so every app write blocks the instant the migration starts and stays blocked until the migration commits",
+      "why": "The first statement takes ACCESS EXCLUSIVE on the 1,000,000-row certificates table; that lock is not released until the end of the transaction, so the app cannot insert or update certificates for the whole migration runtime"
+    },
+    {
+      "statement": "await knex.raw(`ALTER TABLE \"${TableName.Certificate}\" ALTER COLUMN \"orderId\" SET DEFAULT gen_random_uuid()`);",
+      "lock": "ACCESS EXCLUSIVE (metadata-only change, fast, but the lock remains held for the remainder of the migration transaction)",
+      "blocks": "issue-certificate (INSERT) and revoke-certificate (UPDATE) — remain blocked behind the ACCESS EXCLUSIVE lock already held",
+      "why": "SET DEFAULT rewrites only pg_attribute with no table rewrite, but the lock lifetime is the whole transaction, not the statement"
+    },
+    {
+      "statement": "await knex.raw(`\n    WITH RECURSIVE ranked AS (\n      SELECT id, \"renewedFromCertificateId\",\n             ROW_NUMBER() OVER (PARTITION BY \"renewedFromCertificateId\" ORDER BY \"createdAt\", id) AS sibling_rank\n      FROM \"${TableName.Certificate}\"\n    ),\n    chain AS (\n      SELECT c.id, COALESCE(c.\"orderId\", gen_random_uuid()) AS \"orderId\"\n      FROM \"${TableName.Certificate}\" c\n      INNER JOIN ranked r ON r.id = c.id\n      WHERE c.\"renewedFromCertificateId\" IS NULL OR r.sibling_rank > 1\n      UNION ALL\n      SELECT c.id, chain.\"orderId\"\n      FROM \"${TableName.Certificate}\" c\n      INNER JOIN ranked r ON r.id = c.id\n      INNER JOIN chain ON c.\"renewedFromCertificateId\" = chain.id\n      WHERE r.sibling_rank = 1\n    )\n    UPDATE \"${TableName.Certificate}\" AS target\n    SET \"orderId\" = chain.\"orderId\"\n    FROM chain\n    WHERE target.id = chain.id\n      AND target.\"orderId\" IS DISTINCT FROM chain.\"orderId\"\n  `);",
+      "lock": "ROW EXCLUSIVE on the table plus exclusive row-level locks on every row it updates (eventually all 1,000,000 rows); the recursive CTE mass-update is slow on a 1M-row table and those row locks are held until commit",
+      "blocks": "revoke-certificate (UPDATE ... WHERE id = $4) — blocks on row-level locks for any certificate the migration is currently updating; app inserts are not blocked at table level by ROW EXCLUSIVE but the migration's transaction still holds the earlier ACCESS EXCLUSIVE",
+      "why": "The CTE walks all renewed-from chains and assigns one orderId per chain, touching essentially every row; app updates to the same rows wait for the migration's row locks, and all locks persist to commit"
+    },
+    {
+      "statement": "await knex.raw(`UPDATE \"${TableName.Certificate}\" SET \"orderId\" = gen_random_uuid() WHERE \"orderId\" IS NULL`);",
+      "lock": "ROW EXCLUSIVE on the table plus exclusive row-level locks on remaining NULL rows, held until commit",
+      "blocks": "revoke-certificate (UPDATE) — any still-null certificate row the app tries to revoke is locked by this UPDATE",
+      "why": "Second mass update; adds more row-lock hold time on the same table before the transaction can commit"
+    },
+    {
+      "statement": "await knex.raw(`ALTER TABLE \"${TableName.Certificate}\" ALTER COLUMN \"orderId\" SET NOT NULL`);",
+      "lock": "SHARE ROW EXCLUSIVE or stronger (requires a full table scan to verify no NULLs; conflicts with ROW EXCLUSIVE)",
+      "blocks": "issue-certificate (INSERT) and revoke-certificate (UPDATE) — blocked for the duration of the full scan on 1,000,000 rows",
+      "why": "SET NOT NULL scans the whole table; writes cannot proceed while the scan runs"
+    }
+  ],
+  "breaksRunningApp": [
+    {
+      "writer": "issue-certificate",
+      "reason": "INSERT into certificates needs ROW EXCLUSIVE on the table; migration holds ACCESS EXCLUSIVE from the first ALTER TABLE until commit, so inserts block for the whole migration and fail under lock/statement timeouts"
+    },
+    {
+      "writer": "revoke-certificate",
+      "reason": "UPDATE certificates set status... needs ROW EXCLUSIVE plus row locks; blocked by migration's ACCESS EXCLUSIVE and by row-level locks held by the two mass UPDATEs until commit, so revocations block or time out"
+    }
+  ],
+  "approach": "Neither app statement fails after the migration commits — orderId gets a gen_random_uuid() default and the app's INSERT omits orderId while its UPDATE never touches it. The failure happens during the migration: it is one transaction that takes ACCESS EXCLUSIVE on the 1M-row certificates table up front and holds it, plus row locks from two mass UPDATEs, until the end. To do it safely, split it: add the nullable column with no default (fast metadata change, short lock), backfill orderId in small batched UPDATEs by id ranges with pauses between batches so row locks are short-lived, then set the DEFAULT, then run SET NOT NULL (or validate a NOT NULL constraint) in its own short step during low traffic. Consider lock_timeout/statement_timeout on the migration session so it fails fast instead of queuing app writes behind it."
+}

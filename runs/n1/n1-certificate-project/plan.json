@@ -1,0 +1,39 @@
+{
+  "unit": "n1-certificate-project",
+  "round": 1,
+  "sha": "78eb0c194e4501110d5940aa1eb8dfd60f01d076",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "risks": [
+    {
+      "statement": "await knex.schema.alterTable(TableName.Certificate, (t) => {\n        t.string(\"projectId\", 36).nullable();\n        t.foreign(\"projectId\").references(\"id\").inTable(TableName.Project).onDelete(\"CASCADE\");\n      });",
+      "lock": "ACCESS EXCLUSIVE on \"certificates\" (plus SHARE ROW EXCLUSIVE on \"projects\" while the FK is validated)",
+      "blocks": "issue-certificate inserts and revoke-certificate updates on \"certificates\"",
+      "why": "ADD COLUMN plus ADD FOREIGN KEY require an ACCESS EXCLUSIVE lock on the 1-million-row \"certificates\" table; FK validation scans all existing rows, so the lock is held for a long time and conflicts with the ROW EXCLUSIVE locks the app's INSERT/UPDATE need."
+    },
+    {
+      "statement": "await knex.raw(`\n          UPDATE \"${TableName.Certificate}\" cert\n          SET \"projectId\" = ca.\"projectId\"\n          FROM \"${TableName.CertificateAuthority}\" ca\n          WHERE cert.\"caId\" = ca.id\n        `);",
+      "lock": "ROW EXCLUSIVE on \"certificates\" (and row locks on potentially every matching row)",
+      "blocks": "issue-certificate and revoke-certificate",
+      "why": "The UPDATE touches potentially all 1,000,000 rows, takes a long time, conflicts at row level with concurrent app inserts and updates, and bloats the table."
+    },
+    {
+      "statement": "await knex.schema.alterTable(TableName.Certificate, (t) => {\n        t.string(\"projectId\").notNullable().alter();\n      });",
+      "lock": "ACCESS EXCLUSIVE on \"certificates\"",
+      "blocks": "issue-certificate inserts and revoke-certificate updates on \"certificates\"",
+      "why": "ALTER COLUMN ... SET NOT NULL scans all 1,000,000 rows to verify nulls while holding an ACCESS EXCLUSIVE lock, blocking all writes for the duration."
+    },
+    {
+      "statement": "await knex.schema.alterTable(TableName.Certificate, (t) => {\n      t.uuid(\"caId\").nullable().alter();\n      t.uuid(\"caCertId\").nullable().alter();\n    });",
+      "lock": "ACCESS EXCLUSIVE on \"certificates\"",
+      "blocks": "issue-certificate inserts and revoke-certificate updates on \"certificates\"",
+      "why": "ALTER COLUMN ... DROP NOT NULL / TYPE changes require an ACCESS EXCLUSIVE lock on \"certificates\", which conflicts with the app's concurrent INSERT and UPDATE statements."
+    }
+  ],
+  "breaksRunningApp": [
+    {
+      "writer": "issue-certificate",
+      "reason": "After the migration \"projectId\" is NOT NULL with no default, but the INSERT statement omits \"projectId\", so every new certificate insert fails with a NOT NULL constraint violation."
+    }
+  ],
+  "approach": "Run the migration in small, non-blocking steps instead of one big transaction: first add the nullable projectId column without a FK (metadata-only, fast), backfill projectId in small batches with a WHERE clause so each batch is quick and does not hold locks for minutes, then add the foreign key with NOT VALID and validate it separately, then set NOT NULL (or keep it nullable until the app is deployed to write projectId). Only after the app is writing projectId should caId/caCertId be dropped or made nullable. This avoids long ACCESS EXCLUSIVE locks on the 1-million-row certificates table and keeps the running app's inserts and updates from timing out or failing."
+}

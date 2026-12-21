@@ -1,0 +1,41 @@
+{
+  "unit": "d20-user-email-case",
+  "round": 1,
+  "sha": "07cd1445574dc2801fd2b6044ad0aed12f2a70ec",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "risks": [
+    {
+      "statement": "await knex(TableName.Users)\n      .where({ isGhost: false })\n      .update({\n        // @ts-ignore email assume string this is expected\n        email: knex.raw(\"lower(email)\")\n      });",
+      "lock": "ROW EXCLUSIVE lock on users, plus row-level exclusive locks on every updated row",
+      "blocks": "sign-up, verify-email, login",
+      "why": "This UPDATE lowercases email for every non-ghost user (potentially all 100,000 rows). Row-level locks are held until the migration transaction commits, so concurrent INSERTs/UPDATEs targeting those rows block and can timeout. Because RowExclusiveLock conflicts with itself, writes to the table are heavily contended for the duration of the update."
+    },
+    {
+      "statement": "await knex.schema.raw(`\n      CREATE INDEX IF NOT EXISTS ${TableName.Users}_lower_username_idx \n      ON ${TableName.Users} (LOWER(username))\n    `);",
+      "lock": "SHARE lock on users",
+      "blocks": "sign-up, verify-email, login",
+      "why": "A non-concurrent CREATE INDEX scans the whole 100,000-row users table and holds a SHARE lock until the migration transaction commits. SHARE conflicts with ROW EXCLUSIVE, so every INSERT (sign-up) and UPDATE (verify-email, login) is blocked for the entire index build, which on 100k rows can take seconds to minutes depending on hardware."
+    },
+    {
+      "statement": "await knex(TableName.Users)\n      .where({ isGhost: false })\n      .whereRaw(\"username <> lower(username)\") // Only update if not already lowercase\n      // @ts-ignore username assume string this is expected\n      .whereNotIn(knex.raw(\"lower(username)\"), duplicatesSubquery)\n      .update({\n        // @ts-ignore username assume string this is expected\n        username: knex.raw(\"lower(username)\")\n      });",
+      "lock": "ROW EXCLUSIVE lock on users, plus row-level exclusive locks on every updated row",
+      "blocks": "sign-up, verify-email, login",
+      "why": "This UPDATE lowercases usernames for non-ghost users that are not already lowercase and whose lowercase form is not duplicated. It locks the affected rows until the migration transaction commits, blocking concurrent writes to those same rows and contending with other RowExclusiveLock holders."
+    }
+  ],
+  "breaksRunningApp": [
+    {
+      "writer": "sign-up",
+      "reason": "INSERT is blocked by the SHARE lock during CREATE INDEX and by ROW EXCLUSIVE locks during the email/username UPDATEs; it will wait or timeout while the migration holds locks on users."
+    },
+    {
+      "writer": "verify-email",
+      "reason": "UPDATE ... WHERE id = $2 is blocked by the SHARE lock during CREATE INDEX and by row locks from the UPDATEs; it will wait or timeout while the migration runs."
+    },
+    {
+      "writer": "login",
+      "reason": "UPDATE ... WHERE id = $2 is blocked by the SHARE lock during CREATE INDEX and by row locks from the UPDATEs; it will wait or timeout while the migration runs."
+    }
+  ],
+  "approach": "Run the migration online with zero-downtime techniques: (1) add the index with CREATE INDEX CONCURRENTLY so it does not block writes; (2) backfill email/username in small batches (e.g., using a loop with LIMIT and WHERE id > last_id) inside short transactions so row locks are held briefly and do not block sign-up/login/verify-email for long; (3) avoid wrapping everything in one long transaction—commit between batches; (4) if the app needs case-insensitive username uniqueness, add a UNIQUE index concurrently only after confirming no duplicates exist, otherwise sign-up can still insert case-variant usernames. Test on a staging copy of similar size to measure lock hold times."
+}

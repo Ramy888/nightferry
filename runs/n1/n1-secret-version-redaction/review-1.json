@@ -1,0 +1,23 @@
+{
+  "unit": "n1-secret-version-redaction",
+  "round": 1,
+  "sha": "cf47b47289260def30469a6c1e35cd0360121319",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "verdict": "send_back",
+  "sentBack": true,
+  "findings": [
+    {
+      "file": "target/secret-version-redaction/migrations/20260205204147_redact-secret-version-values.ts",
+      "quote": "// Also finishes a key that an interrupted run left NOT VALID: only adding it is skipped when it exists, never validating.",
+      "problem": "The comment misdescribes the code: when the constraint already exists the add step is skipped, but the following VALIDATE CONSTRAINT runs unconditionally, so an existing NOT VALID key IS validated. The comment says 'never validating,' which is wrong.",
+      "change": "Reword the comment so it accurately says that an existing constraint skips only the add step and is still validated afterward."
+    },
+    {
+      "file": "target/secret-version-redaction/contract/20260205204148_drop-secret-version-redaction.ts",
+      "quote": "// Brings the columns back empty: what was dropped is gone.",
+      "problem": "The comment understates contract.down: it calls migration.up, which restores the columns, rebuilds the parent index, and re-adds/validates both foreign keys, not merely empty columns.",
+      "change": "Update the comment to say contract.down restores the columns, index, and foreign keys via migration.up, though the redacted data itself is gone."
+    }
+  ],
+  "dropped": []
+}

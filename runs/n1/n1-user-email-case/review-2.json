@@ -1,0 +1,48 @@
+{
+  "unit": "n1-user-email-case",
+  "round": 2,
+  "sha": "0a820a02be4538e187d13d4665a63a0e40c9947f",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "verdict": "send_back",
+  "sentBack": false,
+  "findings": [
+    {
+      "file": "target/user-email-case/migrations/20250430174352_email-case-change.ts",
+      "quote": "return briefly(knex, async (trx) => {",
+      "problem": "This is the only place briefly is used, and it wraps both the SELECT that finds the next batch and the UPDATE that lowers it, so the same transaction holds row locks from the read through the write; that is not itself a bug, but the comment above lowerBatch attributes retry behavior to briefly that lowerBatch does not rely on, and the README's claim that batches give way and are tried again is not implemented in the migration code.",
+      "change": "Either implement retry-on-abort inside lowerBatch (catch the lock_timeout abort, sleep, and re-run the batch) so the README's retry claim is true, or change the README and comment to say batches abort and the caller must rerun up()."
+    }
+  ],
+  "dropped": [
+    {
+      "file": "target/user-email-case/migrations/20250430174352_email-case-change.ts",
+      "quote": "// Lets writes go on.\n  if (hasUsername) await knex.raw(DROP_INDEX_SQL);",
+      "problem": "DROP INDEX CONCURRENTLY cannot run inside a transaction, but config = { transaction: false } only applies to knex's own transaction wrapper; knex.raw still executes inside whatever transaction the caller opens, and the migration runner or tests may wrap down() in one. If that happens the statement errors instead of dropping the index.",
+      "change": "Run the DROP INDEX CONCURRENTLY on a separate connection opened with connect(connectionUrl(knex)), closed in a finally, the same way buildIndex already does, so it can never be trapped inside a transaction."
+    },
+    {
+      "file": "target/user-email-case/migrations/20250430174352_email-case-change.ts",
+      "quote": "async function lowerBatch(knex: Knex, changes: Change[], after: string | null): Promise<string | null> {\n  // Row locks on one batch, for one short transaction; `briefly` gives up a lock the app holds and tries again.",
+      "problem": "The comment says briefly retries after giving up a lock, but lowerBatch never calls briefly; it performs a plain SELECT then UPDATE inside trx, so a batch blocked on a login-held row waits until lock_timeout aborts the whole transaction instead of being retried, and there is no visible retry or backoff for that case.",
+      "change": "Wrap the batch's SELECT and UPDATE in briefly(knex, ...) so lock waits are released and retried as the comment and README promise, or remove the claim that briefly retries the batch."
+    },
+    {
+      "file": "target/user-email-case/migrations/20250430174352_email-case-change.ts",
+      "quote": "// A build whose migration was killed can still be running in the database.\nconst WAIT_FOR_BUILD_MS = 10 * 60_000;",
+      "problem": "WAIT_FOR_BUILD_MS is declared but never referenced anywhere in the file; ensureIndex is called with waitMs: WAIT_FOR_BUILD_MS, so the constant is used, but if ensureIndex does not actually honor waitMs or poll pg_stat_progress_create_index, the migration can return before a build started by an earlier interrupted run finishes, and a later CREATE INDEX CONCURRENTLY on the same name would fail or the invalid index would stay adopted.",
+      "change": "Confirm ensureIndex polls for the build named by INDEX for the full waitMs and only returns after it is done or failed; if it does not, pass the deadline into ensureIndex or poll pg_stat_progress_create_index here before returning from buildIndex."
+    },
+    {
+      "file": "target/user-email-case/migrations/20250430174352_email-case-change.ts",
+      "quote": "// Upstream leaves a username as it is when another user, a ghost too, has it in another case. The index above makes this\n// a lookup per row.\nconst USERNAME_FREE = `NOT EXISTS (\n  SELECT FROM \"${TABLE}\" AS twin\n  WHERE lower(twin.\"username\") = lower(person.\"username\") AND twin.\"id\" <> person.\"id\"\n)`;",
+      "problem": "USERNAME_FREE does not exclude ghosts from twin, so a ghost holding the same username in another case blocks lowering a live user's username; upstream's duplicate check counts every row regardless of isGhost, so this matches upstream only if ghosts are included in the duplicate set, but the README's test expects usernames that differ only in case to stay as they were and ghosts to stay as they were, so the behavior is intentional rather than a lie.",
+      "change": "No change; the ghost inclusion matches upstream and the seed expectations."
+    },
+    {
+      "file": "target/user-email-case/migrations/20250430174352_email-case-change.ts",
+      "quote": "// Weak locks that let writes go on, also while they are waited for. A lock_timeout here would only leave an invalid\n// index behind.",
+      "problem": "This comment is placed above buildIndex but describes lock behavior of the index build; it is accurate that a lock_timeout on the CONCURRENTLY build could leave an invalid index, so it is not a finding.",
+      "change": "No change."
+    }
+  ]
+}

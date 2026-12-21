@@ -1,0 +1,36 @@
+{
+  "unit": "n1-certificates",
+  "round": 1,
+  "sha": "c9662b5d75f85be19a08621f1fc5051a10a77909",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "verdict": "send_back",
+  "sentBack": true,
+  "findings": [
+    {
+      "file": "target/certificates/migrations/20251021112356_add-certificate-auto-renewal.ts",
+      "quote": "export const config = { transaction: false };",
+      "problem": "A comment claims every step commits on its own so no lock outlives its step, but addForeignKey runs ALTER TABLE ... ADD CONSTRAINT ... NOT VALID followed by a separate VALIDATE CONSTRAINT; if the process is killed between them the constraint exists NOT VALID and up is not idempotent-safe because addForeignKey skips when the constraint already exists, leaving it unvalidated forever.",
+      "change": "Make addForeignKey idempotent by validating an existing NOT VALID constraint instead of returning early, or add a separate resume step that validates any existing NOT VALID foreign keys before adding new ones."
+    },
+    {
+      "file": "target/certificates/migrations/20251021112356_add-certificate-auto-renewal.ts",
+      "quote": "async function buildIndexes(knex: Knex): Promise<void> {",
+      "problem": "buildIndexes acquires a raw pg Client but never uses it, passing nothing to ensureIndex, so the acquired connection is leaked on every run and ensureIndex must open its own connection anyway.",
+      "change": "Remove the acquireConnection/releaseConnection block and call ensureIndex with a connection from knex, or pass the acquired client into ensureIndex so it is actually used and released."
+    },
+    {
+      "file": "target/certificates/contract/20251021112357_drop-auto-renew-days.ts",
+      "quote": "export async function down(knex: Knex): Promise<void> {",
+      "problem": "down re-creates the sync trigger and function inside briefly, then runs copyRenewalDays outside it; copyRenewalDays opens its own transactions while the trigger already exists, so copying renewBeforeDays back into autoRenewDays re-fires the trigger and bounces the value back and forth instead of restoring the days atomically.",
+      "change": "Copy the days back inside the same transaction that creates the trigger (using SET LOCAL certificates.copying_renewal_days so updatedAt is preserved), or drop the trigger again after copying and avoid copyRenewalDays' separate transactions."
+    }
+  ],
+  "dropped": [
+    {
+      "file": "test/target/certificates-writers.test.ts",
+      "quote": "const running = { autoRenew: true, autoRenewDays: 30 };\n      const created = await configs.create(running);\n      await configs.updateById(created!.id, running);",
+      "problem": "This test exercises the DAL's create/update with autoRenewDays, which the current schema and types no longer have, so it either fails to typecheck or silently inserts into a column the app no longer reads; it does not prove the running release's writes reach renewBeforeDays.",
+      "change": "Replace the autoRenewDays call with renewBeforeDays (the current shape), and add a separate raw-SQL write to autoRenewDays to verify the trigger carries it over."
+    }
+  ]
+}

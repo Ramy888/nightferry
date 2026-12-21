@@ -1,0 +1,23 @@
+{
+  "unit": "n1-certificate-expiry-index",
+  "round": 3,
+  "sha": "6532ee155376de395e33131967e54c2107a19719",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "verdict": "send_back",
+  "sentBack": false,
+  "findings": [],
+  "dropped": [
+    {
+      "file": "target/certificate-expiry-index/migrations/20260316124623_certificate-cleanup.ts",
+      "quote": "// SHARE UPDATE EXCLUSIVE, which lets writes go on, also while it is waited for. A lock_timeout here would only leave an\n// invalid index behind, which ensureIndex rebuilds on the next run.\nasync function buildIndex(knex: Knex): Promise<void> {",
+      "problem": "The comment states that builds of this index wait for locks while writes continue, but SHARE UPDATE EXCLUSIVE conflicts with ROW EXCLUSIVE, so an in-flight import-certificate statement holding ROW EXCLUSIVE on certificates blocks the build until that statement commits; writes therefore wait on the build rather than the build waiting on them.",
+      "change": "Correct the comment to state that `CREATE INDEX CONCURRENTLY` on `certificates` waits behind concurrent `ROW EXCLUSIVE` holders (such as an in-flight `import-certificate`), so it is the build that pauses for in-progress writes, not writes that wait for the build."
+    },
+    {
+      "file": "target/certificate-expiry-index/migrations/20260316124623_certificate-cleanup.ts",
+      "quote": "// The foreign key takes SHARE ROW EXCLUSIVE on projects, which `briefly` waits for at most 100 ms at a time.\nasync function createCleanupConfig(trx: Knex.Transaction): Promise<void> {",
+      "problem": "The comment names the wrong lock: the `LOCK TABLE projects IN SHARE ROW EXCLUSIVE MODE` used in the test and referenced by `briefly` is taken explicitly on `projects`, not acquired by the foreign key, and `CREATE TABLE` with an inline `REFERENCES` does not itself take `SHARE ROW EXCLUSIVE` on `projects`.",
+      "change": "Reword the comment so it does not attribute `SHARE ROW EXCLUSIVE` on `projects` to the foreign key; describe that `briefly` retries while holding `lock_timeout` 100 ms behind the explicit `LOCK TABLE ... SHARE ROW EXCLUSIVE` on `projects`."
+    }
+  ]
+}

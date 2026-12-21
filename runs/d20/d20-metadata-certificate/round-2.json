@@ -1,0 +1,1492 @@
+{
+  "unit": "d20-metadata-certificate",
+  "round": 2,
+  "sha": "62b9d0938ca5ca7eb0465ff861697ca7d2b2d0a9",
+  "passed": true,
+  "reasons": [],
+  "changedFiles": [
+    "target/metadata-certificate/README.md",
+    "target/metadata-certificate/migrations/20260227211617_add-certificate-to-resource-metadata.ts",
+    "test/target/metadata-certificate.test.ts"
+  ],
+  "commands": [
+    {
+      "command": "npm run typecheck",
+      "passed": true,
+      "failing": [],
+      "output": ""
+    },
+    {
+      "command": "npm test",
+      "passed": true,
+      "failing": [],
+      "output": ""
+    }
+  ],
+  "contracts": [],
+  "rewrite": {
+    "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+    "instructions": "Rewrite target/metadata-certificate/migrations/20260227211617_add-certificate-to-resource-metadata.ts so it does not block the running app on a 1M-row resource_metadata table. Keep TableName imports from \"../../secret-tables.ts\". Keep all four columns (certificateId, certificateRequestId, certificateRequestCreatedAt) and both foreign keys with onDelete(\"CASCADE\"). Keep both indexes. Nothing may be renamed or dropped; the old and new shape must coexist via a trigger-free additive change.\n\nProblems from Round 1 that must be fixed:\n1. Replace the lying comment about Knex-generated FK names and \"dropForeign\" with an accurate statement: down relies on column drops cascading to the foreign-key constraints, so no dropForeign is needed.\n2. Do not run CREATE INDEX inside a transaction (it cannot be CONCURRENTLY there). Export config = { useTransaction: false } so each statement commits individually.\n3. Split into small transactions/statements: add columns first (brief ACCESS EXCLUSIVE each), then add FKs (brief ACCESS EXCLUSIVE on resource_metadata, SHARE ROW EXCLUSIVE on certificates/certificate_requests), then CREATE INDEX CONCURRENTLY for both indexes so they never take SHARE and never block ROW EXCLUSIVE inserts.\n4. For down: DROP INDEX CONCURRENTLY first, then drop columns (column drop cascades to FKs). This avoids holding ACCESS EXCLUSIVE during peak traffic.\n5. SET lock_timeout = '2s' at the start of up and down so a statement fails fast instead of queuing behind the app's writers.\n6. Use explicit, deterministic index names in the CONCURRENTLY statements so down can DROP INDEX CONCURRENTLY IF EXISTS by the same names.\n\nSteps:\n1. Rewrite the migration file at target/metadata-certificate/migrations/20260227211617_add-certificate-to-resource-metadata.ts.\n2. up(): SET lock_timeout; add certificateId column if missing (alterTable, one column); add certificateRequestId + certificateRequestCreatedAt if missing (alterTable, both columns); add FK certificateId -> Certificate(id) onDelete CASCADE; add composite FK (certificateRequestId, certificateRequestCreatedAt) -> CertificateRequests(id, createdAt) onDelete CASCADE; CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_resource_metadata_certificate_id ON resource_metadata(certificateId); CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_resource_metadata_certificate_request_id ON resource_metadata(certificateRequestId).\n3. down(): SET lock_timeout; DROP INDEX CONCURRENTLY IF EXISTS idx_resource_metadata_certificate_request_id; DROP INDEX CONCURRENTLY IF EXISTS idx_resource_metadata_certificate_id; drop certificateRequestCreatedAt + certificateRequestId columns if present (single alterTable); drop certificateId column if present.\n4. Use raw knex.raw() for CONCURRENTLY index statements and for SET lock_timeout. Use knex.schema for column/FK changes.\n5. Add accurate comments explaining lock behavior and why down cascades via column drops.\n6. Do not add any app code, writers, triggers, or anything that imitates the app.\n7. Do not change TableName or any other imported file.",
+    "summary": "The migration is ready for another review. The round 1 file already had the non-blocking locking, so this round only corrects the false comment and adds a test for what it now says. `npm run typecheck` and the full `npm test` both pass on the final files. I did not re-run the load measurement, so I have no new figure to set against the 376 ms.\n\n**Changed this round**\n- **Comment:** it no longer mentions `dropForeign`. It now says the foreign keys keep the original migration's names, which `up` uses to find them on a re-run. `down` needs no names, because dropping a column drops its foreign key.\n- **Constraint name:** the review said the 63-character name is not cut, but it is. Knex generates a longer name and Postgres stores the first 63 bytes.\n- **Test:** a new test checks that the foreign key names match those of the original migration, and that `down` removes them. The existing schema comparison ignores constraint names.\n- **README:** it now says that `down` relies on the column drops to remove the foreign keys.\n\n**Where the file differs from the approach you gave**\n- **Transaction setting:** it exports `config = { transaction: false }`, as your rules say, not `useTransaction`.\n- **Foreign keys:** they are added `NOT VALID` and validated separately in raw SQL, not through `knex.schema`.\n- **Order:** it adds the first column and its foreign key, then the other two columns and theirs, instead of all columns first. Each statement still commits on its own, so no lock carries over to the next.\n- **Column count:** the approach says four columns but names three, and the original adds three, so the file adds three.\n- **`down` drops columns:** your approach asks for this, although the general rule forbids dropping columns. It only runs on a rollback, and it loses which certificate or request each entry belonged to.\n\n**Remaining risk:** if a long transaction is open on one of these tables, a column or foreign key step can wait up to 2 s for its lock, and writes queue behind it. That is over your 250 ms bound, so run the migration when no long transaction is open.",
+    "seconds": 168.483
+  },
+  "judged": {
+    "target": "metadata-certificate",
+    "sha": "62b9d0938ca5ca7eb0465ff861697ca7d2b2d0a9",
+    "rows": 1000000,
+    "verdict": "safe",
+    "reasons": [],
+    "blockedMs": 2.126958000000741,
+    "boundMs": 250,
+    "runs": [
+      {
+        "durationMs": 403.91995799999995,
+        "baselineMaxMs": 2.7884160000000975,
+        "longestBlockedWriteMs": 1.9441249999999854,
+        "writers": {
+          "add-secret-metadata": {
+            "attempts": 65,
+            "successes": 65,
+            "errors": {},
+            "maxMs": 1.9441249999999854,
+            "p50Ms": 0.22995799999989686,
+            "p99Ms": 1.9441249999999854
+          },
+          "revoke-certificate": {
+            "attempts": 65,
+            "successes": 65,
+            "errors": {},
+            "maxMs": 1.2881670000001577,
+            "p50Ms": 0.19412499999998545,
+            "p99Ms": 1.2881670000001577
+          }
+        },
+        "locks": {},
+        "rewrittenTables": [],
+        "writerErrors": {},
+        "overlap": {
+          "old:add-secret-metadata": {
+            "attempts": 445,
+            "successes": 445,
+            "errors": {},
+            "maxMs": 18.721290999999837,
+            "p50Ms": 0.6997080000001006,
+            "p99Ms": 2.104458999999679
+          },
+          "old:revoke-certificate": {
+            "attempts": 446,
+            "successes": 446,
+            "errors": {},
+            "maxMs": 45.882834,
+            "p50Ms": 0.53774999999996,
+            "p99Ms": 2.758125000000291
+          },
+          "new:add-secret-metadata": {
+            "attempts": 445,
+            "successes": 445,
+            "errors": {},
+            "maxMs": 20.039000000000215,
+            "p50Ms": 0.6868750000003274,
+            "p99Ms": 2.3236249999999927
+          },
+          "new:revoke-certificate": {
+            "attempts": 447,
+            "successes": 447,
+            "errors": {},
+            "maxMs": 19.4517079999996,
+            "p50Ms": 0.5299169999998412,
+            "p99Ms": 2.1881250000001273
+          },
+          "new:add-certificate-metadata": {
+            "attempts": 445,
+            "successes": 445,
+            "errors": {},
+            "maxMs": 20.68170800000007,
+            "p50Ms": 0.6918749999995271,
+            "p99Ms": 2.1059580000001006
+          },
+          "new:add-certificate-request-metadata": {
+            "attempts": 445,
+            "successes": 445,
+            "errors": {},
+            "maxMs": 19.875,
+            "p50Ms": 0.695709000000079,
+            "p99Ms": 2.0716249999995853
+          }
+        },
+        "agree": [
+          {
+            "name": "resource_metadata has no invalid index",
+            "count": 0
+          },
+          {
+            "name": "the first 1,000 rows seeded into resource_metadata are still there",
+            "count": 0
+          },
+          {
+            "name": "the first 1,000 rows seeded into certificates are still there",
+            "count": 0
+          },
+          {
+            "name": "every certificateId in resource_metadata exists in certificates",
+            "count": 0
+          },
+          {
+            "name": "metadata of a certificate request names an existing one by its id and time",
+            "count": 0
+          },
+          {
+            "name": "every entry of metadata belongs to one thing",
+            "count": 0
+          }
+        ],
+        "lostWrites": [],
+        "rows": {
+          "certificate_requests": 2000,
+          "certificates": 2000,
+          "dynamic_secrets": 50,
+          "identities": 100,
+          "organizations": 10,
+          "resource_metadata": 1002151,
+          "secrets_v2": 2000,
+          "users": 20
+        },
+        "schema": {
+          "certificate_requests": {
+            "oid": 342250,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              },
+              "createdAt": {
+                "number": 2,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id, \"createdAt\")",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id, \"createdAt\")",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "certificates": {
+            "oid": 342244,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              },
+              "status": {
+                "number": 2,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "revokedAt": {
+                "number": 3,
+                "type": "timestamp with time zone",
+                "nullable": true,
+                "default": null
+              },
+              "revocationReason": {
+                "number": 4,
+                "type": "integer",
+                "nullable": true,
+                "default": null
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "dynamic_secrets": {
+            "oid": 342238,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "identities": {
+            "oid": 342226,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "organizations": {
+            "oid": 342214,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "resource_metadata": {
+            "oid": 342257,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              },
+              "key": {
+                "number": 2,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "value": {
+                "number": 3,
+                "type": "character varying(1020)",
+                "nullable": true,
+                "default": null
+              },
+              "orgId": {
+                "number": 4,
+                "type": "uuid",
+                "nullable": false,
+                "default": null
+              },
+              "userId": {
+                "number": 5,
+                "type": "uuid",
+                "nullable": true,
+                "default": null
+              },
+              "identityId": {
+                "number": 6,
+                "type": "uuid",
+                "nullable": true,
+                "default": null
+              },
+              "secretId": {
+                "number": 7,
+                "type": "uuid",
+                "nullable": true,
+                "default": null
+              },
+              "createdAt": {
+                "number": 8,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "updatedAt": {
+                "number": 9,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "dynamicSecretId": {
+                "number": 10,
+                "type": "uuid",
+                "nullable": true,
+                "default": null
+              },
+              "encryptedValue": {
+                "number": 11,
+                "type": "bytea",
+                "nullable": true,
+                "default": null
+              },
+              "certificateId": {
+                "number": 12,
+                "type": "uuid",
+                "nullable": true,
+                "default": null
+              },
+              "certificateRequestId": {
+                "number": 13,
+                "type": "uuid",
+                "nullable": true,
+                "default": null
+              },
+              "certificateRequestCreatedAt": {
+                "number": 14,
+                "type": "timestamp with time zone",
+                "nullable": true,
+                "default": null
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              },
+              {
+                "definition": "btree (\"certificateId\")",
+                "unique": false,
+                "valid": true
+              },
+              {
+                "definition": "btree (\"certificateRequestId\")",
+                "unique": false,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "check",
+                "definition": "CHECK ((((value IS NOT NULL) AND (\"encryptedValue\" IS NULL)) OR ((value IS NULL) AND (\"encryptedValue\" IS NOT NULL))))",
+                "validated": true
+              },
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"orgId\") REFERENCES organizations(id) ON DELETE CASCADE",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"userId\") REFERENCES users(id) ON DELETE CASCADE",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"identityId\") REFERENCES identities(id) ON DELETE CASCADE",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"secretId\") REFERENCES secrets_v2(id) ON DELETE CASCADE",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"dynamicSecretId\") REFERENCES dynamic_secrets(id) ON DELETE CASCADE",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"certificateId\") REFERENCES certificates(id) ON DELETE CASCADE",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"certificateRequestId\", \"certificateRequestCreatedAt\") REFERENCES certificate_requests(id, \"createdAt\") ON DELETE CASCADE",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "secrets_v2": {
+            "oid": 342232,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "users": {
+            "oid": 342220,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          }
+        },
+        "outcome": {
+          "status": "completed"
+        },
+        "inserted": {
+          "resource_metadata": 1845
+        }
+      },
+      {
+        "durationMs": 395.3948330000003,
+        "baselineMaxMs": 3.54108400000041,
+        "longestBlockedWriteMs": 2.126958000000741,
+        "writers": {
+          "add-secret-metadata": {
+            "attempts": 66,
+            "successes": 66,
+            "errors": {},
+            "maxMs": 2.126958000000741,
+            "p50Ms": 0.27625000000080036,
+            "p99Ms": 2.126958000000741
+          },
+          "revoke-certificate": {
+            "attempts": 66,
+            "successes": 66,
+            "errors": {},
+            "maxMs": 1.1288749999985157,
+            "p50Ms": 0.1852920000001177,
+            "p99Ms": 1.1288749999985157
+          }
+        },
+        "locks": {},
+        "rewrittenTables": [],
+        "writerErrors": {},
+        "overlap": {
+          "old:add-secret-metadata": {
+            "attempts": 476,
+            "successes": 476,
+            "errors": {},
+            "maxMs": 3.9485829999994166,
+            "p50Ms": 0.6012090000003809,
+            "p99Ms": 0.9806250000001455
+          },
+          "old:revoke-certificate": {
+            "attempts": 477,
+            "successes": 477,
+            "errors": {},
+            "maxMs": 1.0786250000001019,
+            "p50Ms": 0.5039579999993293,
+            "p99Ms": 0.8748749999995198
+          },
+          "new:add-secret-metadata": {
+            "attempts": 476,
+            "successes": 476,
+            "errors": {},
+            "maxMs": 4.0520829999986745,
+            "p50Ms": 0.6200000000008004,
+            "p99Ms": 0.9897500000006403
+          },
+          "new:revoke-certificate": {
+            "attempts": 476,
+            "successes": 476,
+            "errors": {},
+            "maxMs": 3.90020800000093,
+            "p50Ms": 0.5105000000003201,
+            "p99Ms": 0.9794170000004669
+          },
+          "new:add-certificate-metadata": {
+            "attempts": 476,
+            "successes": 476,
+            "errors": {},
+            "maxMs": 3.9988329999996495,
+            "p50Ms": 0.616041999999652,
+            "p99Ms": 0.9281670000000304
+          },
+          "new:add-certificate-request-metadata": {
+            "attempts": 476,
+            "successes": 476,
+            "errors": {},
+            "maxMs": 3.923333000000639,
+            "p50Ms": 0.6502500000005966,
+            "p99Ms": 0.9920419999998558
+          }
+        },
+        "agree": [
+          {
+            "name": "resource_metadata has no invalid index",
+            "count": 0
+          },
+          {
+            "name": "the first 1,000 rows seeded into resource_metadata are still there",
+            "count": 0
+          },
+          {
+            "name": "the first 1,000 rows seeded into certificates are still there",
+            "count": 0
+          },
+          {
+            "name": "every certificateId in resource_metadata exists in certificates",
+            "count": 0
+          },
+          {
+            "name": "metadata of a certificate request names an existing one by its id and time",
+            "count": 0
+          },
+          {
+            "name": "every entry of metadata belongs to one thing",
+            "count": 0
+          }
+        ],
+        "lostWrites": [],
+        "rows": {
+          "certificate_requests": 2000,
+          "certificates": 2000,
+          "dynamic_secrets": 50,
+          "identities": 100,
+          "organizations": 10,
+          "resource_metadata": 1002277,
+          "secrets_v2": 2000,
+          "users": 20
+        },
+        "schema": {
+          "certificate_requests": {
+            "oid": 342250,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              },
+              "createdAt": {
+                "number": 2,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id, \"createdAt\")",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id, \"createdAt\")",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "certificates": {
+            "oid": 342244,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              },
+              "status": {
+                "number": 2,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "revokedAt": {
+                "number": 3,
+                "type": "timestamp with time zone",
+                "nullable": true,
+                "default": null
+              },
+              "revocationReason": {
+                "number": 4,
+                "type": "integer",
+                "nullable": true,
+                "default": null
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "dynamic_secrets": {
+            "oid": 342238,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "identities": {
+            "oid": 342226,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "organizations": {
+            "oid": 342214,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "resource_metadata": {
+            "oid": 342257,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              },
+              "key": {
+                "number": 2,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "value": {
+                "number": 3,
+                "type": "character varying(1020)",
+                "nullable": true,
+                "default": null
+              },
+              "orgId": {
+                "number": 4,
+                "type": "uuid",
+                "nullable": false,
+                "default": null
+              },
+              "userId": {
+                "number": 5,
+                "type": "uuid",
+                "nullable": true,
+                "default": null
+              },
+              "identityId": {
+                "number": 6,
+                "type": "uuid",
+                "nullable": true,
+                "default": null
+              },
+              "secretId": {
+                "number": 7,
+                "type": "uuid",
+                "nullable": true,
+                "default": null
+              },
+              "createdAt": {
+                "number": 8,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "updatedAt": {
+                "number": 9,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "dynamicSecretId": {
+                "number": 10,
+                "type": "uuid",
+                "nullable": true,
+                "default": null
+              },
+              "encryptedValue": {
+                "number": 11,
+                "type": "bytea",
+                "nullable": true,
+                "default": null
+              },
+              "certificateId": {
+                "number": 12,
+                "type": "uuid",
+                "nullable": true,
+                "default": null
+              },
+              "certificateRequestId": {
+                "number": 13,
+                "type": "uuid",
+                "nullable": true,
+                "default": null
+              },
+              "certificateRequestCreatedAt": {
+                "number": 14,
+                "type": "timestamp with time zone",
+                "nullable": true,
+                "default": null
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              },
+              {
+                "definition": "btree (\"certificateId\")",
+                "unique": false,
+                "valid": true
+              },
+              {
+                "definition": "btree (\"certificateRequestId\")",
+                "unique": false,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "check",
+                "definition": "CHECK ((((value IS NOT NULL) AND (\"encryptedValue\" IS NULL)) OR ((value IS NULL) AND (\"encryptedValue\" IS NOT NULL))))",
+                "validated": true
+              },
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"orgId\") REFERENCES organizations(id) ON DELETE CASCADE",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"userId\") REFERENCES users(id) ON DELETE CASCADE",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"identityId\") REFERENCES identities(id) ON DELETE CASCADE",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"secretId\") REFERENCES secrets_v2(id) ON DELETE CASCADE",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"dynamicSecretId\") REFERENCES dynamic_secrets(id) ON DELETE CASCADE",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"certificateId\") REFERENCES certificates(id) ON DELETE CASCADE",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"certificateRequestId\", \"certificateRequestCreatedAt\") REFERENCES certificate_requests(id, \"createdAt\") ON DELETE CASCADE",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "secrets_v2": {
+            "oid": 342232,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "users": {
+            "oid": 342220,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          }
+        },
+        "outcome": {
+          "status": "completed"
+        },
+        "inserted": {
+          "resource_metadata": 1970
+        }
+      },
+      {
+        "durationMs": 491.2889170000017,
+        "baselineMaxMs": 1.3333330000004935,
+        "longestBlockedWriteMs": 118.1435419999998,
+        "writers": {
+          "add-secret-metadata": {
+            "attempts": 62,
+            "successes": 62,
+            "errors": {},
+            "maxMs": 118.1435419999998,
+            "p50Ms": 0.18820799999957671,
+            "p99Ms": 118.1435419999998
+          },
+          "revoke-certificate": {
+            "attempts": 81,
+            "successes": 81,
+            "errors": {},
+            "maxMs": 0.5811250000006112,
+            "p50Ms": 0.1852920000001177,
+            "p99Ms": 0.5811250000006112
+          }
+        },
+        "locks": {},
+        "rewrittenTables": [],
+        "writerErrors": {},
+        "overlap": {
+          "old:add-secret-metadata": {
+            "attempts": 470,
+            "successes": 470,
+            "errors": {},
+            "maxMs": 6.1021250000012515,
+            "p50Ms": 0.6318339999997988,
+            "p99Ms": 1.296250000001237
+          },
+          "old:revoke-certificate": {
+            "attempts": 470,
+            "successes": 470,
+            "errors": {},
+            "maxMs": 5.992916999999579,
+            "p50Ms": 0.5232080000023416,
+            "p99Ms": 1.2988330000007409
+          },
+          "new:add-secret-metadata": {
+            "attempts": 470,
+            "successes": 470,
+            "errors": {},
+            "maxMs": 1.6693750000013097,
+            "p50Ms": 0.6398750000007567,
+            "p99Ms": 1.2098340000011376
+          },
+          "new:revoke-certificate": {
+            "attempts": 470,
+            "successes": 470,
+            "errors": {},
+            "maxMs": 6.01958299999751,
+            "p50Ms": 0.5430000000014843,
+            "p99Ms": 1.3924580000020796
+          },
+          "new:add-certificate-metadata": {
+            "attempts": 470,
+            "successes": 470,
+            "errors": {},
+            "maxMs": 6.206540999999561,
+            "p50Ms": 0.6561670000010054,
+            "p99Ms": 1.2287919999998849
+          },
+          "new:add-certificate-request-metadata": {
+            "attempts": 470,
+            "successes": 470,
+            "errors": {},
+            "maxMs": 6.21337499999936,
+            "p50Ms": 0.6794579999987036,
+            "p99Ms": 1.2655830000003334
+          }
+        },
+        "agree": [
+          {
+            "name": "resource_metadata has no invalid index",
+            "count": 0
+          },
+          {
+            "name": "the first 1,000 rows seeded into resource_metadata are still there",
+            "count": 0
+          },
+          {
+            "name": "the first 1,000 rows seeded into certificates are still there",
+            "count": 0
+          },
+          {
+            "name": "every certificateId in resource_metadata exists in certificates",
+            "count": 0
+          },
+          {
+            "name": "metadata of a certificate request names an existing one by its id and time",
+            "count": 0
+          },
+          {
+            "name": "every entry of metadata belongs to one thing",
+            "count": 0
+          }
+        ],
+        "lostWrites": [],
+        "rows": {
+          "certificate_requests": 2000,
+          "certificates": 2000,
+          "dynamic_secrets": 50,
+          "identities": 100,
+          "organizations": 10,
+          "resource_metadata": 1002250,
+          "secrets_v2": 2000,
+          "users": 20
+        },
+        "schema": {
+          "certificate_requests": {
+            "oid": 342250,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              },
+              "createdAt": {
+                "number": 2,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id, \"createdAt\")",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id, \"createdAt\")",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "certificates": {
+            "oid": 342244,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              },
+              "status": {
+                "number": 2,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "revokedAt": {
+                "number": 3,
+                "type": "timestamp with time zone",
+                "nullable": true,
+                "default": null
+              },
+              "revocationReason": {
+                "number": 4,
+                "type": "integer",
+                "nullable": true,
+                "default": null
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "dynamic_secrets": {
+            "oid": 342238,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "identities": {
+            "oid": 342226,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "organizations": {
+            "oid": 342214,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "resource_metadata": {
+            "oid": 342257,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              },
+              "key": {
+                "number": 2,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "value": {
+                "number": 3,
+                "type": "character varying(1020)",
+                "nullable": true,
+                "default": null
+              },
+              "orgId": {
+                "number": 4,
+                "type": "uuid",
+                "nullable": false,
+                "default": null
+              },
+              "userId": {
+                "number": 5,
+                "type": "uuid",
+                "nullable": true,
+                "default": null
+              },
+              "identityId": {
+                "number": 6,
+                "type": "uuid",
+                "nullable": true,
+                "default": null
+              },
+              "secretId": {
+                "number": 7,
+                "type": "uuid",
+                "nullable": true,
+                "default": null
+              },
+              "createdAt": {
+                "number": 8,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "updatedAt": {
+                "number": 9,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "dynamicSecretId": {
+                "number": 10,
+                "type": "uuid",
+                "nullable": true,
+                "default": null
+              },
+              "encryptedValue": {
+                "number": 11,
+                "type": "bytea",
+                "nullable": true,
+                "default": null
+              },
+              "certificateId": {
+                "number": 12,
+                "type": "uuid",
+                "nullable": true,
+                "default": null
+              },
+              "certificateRequestId": {
+                "number": 13,
+                "type": "uuid",
+                "nullable": true,
+                "default": null
+              },
+              "certificateRequestCreatedAt": {
+                "number": 14,
+                "type": "timestamp with time zone",
+                "nullable": true,
+                "default": null
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              },
+              {
+                "definition": "btree (\"certificateId\")",
+                "unique": false,
+                "valid": true
+              },
+              {
+                "definition": "btree (\"certificateRequestId\")",
+                "unique": false,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "check",
+                "definition": "CHECK ((((value IS NOT NULL) AND (\"encryptedValue\" IS NULL)) OR ((value IS NULL) AND (\"encryptedValue\" IS NOT NULL))))",
+                "validated": true
+              },
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"orgId\") REFERENCES organizations(id) ON DELETE CASCADE",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"userId\") REFERENCES users(id) ON DELETE CASCADE",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"identityId\") REFERENCES identities(id) ON DELETE CASCADE",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"secretId\") REFERENCES secrets_v2(id) ON DELETE CASCADE",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"dynamicSecretId\") REFERENCES dynamic_secrets(id) ON DELETE CASCADE",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"certificateId\") REFERENCES certificates(id) ON DELETE CASCADE",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"certificateRequestId\", \"certificateRequestCreatedAt\") REFERENCES certificate_requests(id, \"createdAt\") ON DELETE CASCADE",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "secrets_v2": {
+            "oid": 342232,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "users": {
+            "oid": 342220,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          }
+        },
+        "outcome": {
+          "status": "completed"
+        },
+        "inserted": {
+          "resource_metadata": 1942
+        }
+      }
+    ],
+    "startedAt": "2026-12-20T05:26:28.726Z",
+    "finishedAt": "2026-12-20T05:26:46.657Z",
+    "missing": [],
+    "loosened": [],
+    "destroyed": []
+  }
+}

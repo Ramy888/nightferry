@@ -1,0 +1,1334 @@
+{
+  "unit": "d19-secret-version-redaction",
+  "round": 1,
+  "sha": "ddba7816befd20fa20dbb7e48547037112b10efd",
+  "judged": {
+    "target": "secret-version-redaction",
+    "sha": "ddba7816befd20fa20dbb7e48547037112b10efd",
+    "rows": 1000000,
+    "verdict": "hurts",
+    "reasons": [
+      "update-secret-version was blocked for 274 ms (median of 3 runs), over the bound of 250 ms; writes waited on secret_versions_v2 (AccessExclusiveLock)"
+    ],
+    "blockedMs": 274.3029999999999,
+    "boundMs": 250,
+    "runs": [
+      {
+        "durationMs": 317.48045900000034,
+        "baselineMaxMs": 3.9567499999999427,
+        "longestBlockedWriteMs": 274.3029999999999,
+        "writers": {
+          "create-secret-version": {
+            "attempts": 7,
+            "successes": 7,
+            "errors": {},
+            "maxMs": 274.3029999999999,
+            "p50Ms": 0.8130000000001019,
+            "p99Ms": 274.3029999999999
+          },
+          "update-secret": {
+            "attempts": 54,
+            "successes": 54,
+            "errors": {},
+            "maxMs": 12.235333000000082,
+            "p50Ms": 0.2137920000000122,
+            "p99Ms": 12.235333000000082
+          },
+          "update-secret-version": {
+            "attempts": 7,
+            "successes": 7,
+            "errors": {},
+            "maxMs": 274.29262500000004,
+            "p50Ms": 1.017290999999659,
+            "p99Ms": 274.29262500000004
+          }
+        },
+        "locks": {
+          "secret_versions_v2": {
+            "mode": "AccessExclusiveLock",
+            "maxWaitMs": 256.795
+          }
+        },
+        "rewrittenTables": [],
+        "writerErrors": {},
+        "overlap": {
+          "old:create-secret-version": {
+            "attempts": 465,
+            "successes": 465,
+            "errors": {},
+            "maxMs": 89.1136660000002,
+            "p50Ms": 0.8052920000000086,
+            "p99Ms": 4.575417000000016
+          },
+          "old:update-secret": {
+            "attempts": 470,
+            "successes": 470,
+            "errors": {},
+            "maxMs": 75.57112499999948,
+            "p50Ms": 0.6479579999995622,
+            "p99Ms": 4.2106250000006185
+          },
+          "old:update-secret-version": {
+            "attempts": 465,
+            "successes": 465,
+            "errors": {},
+            "maxMs": 88.82337499999994,
+            "p50Ms": 0.7768339999993259,
+            "p99Ms": 5.0922920000002705
+          },
+          "new:create-secret-version": {
+            "attempts": 466,
+            "successes": 466,
+            "errors": {},
+            "maxMs": 88.39733299999989,
+            "p50Ms": 0.7968329999998787,
+            "p99Ms": 4.357625000000553
+          },
+          "new:update-secret": {
+            "attempts": 471,
+            "successes": 471,
+            "errors": {},
+            "maxMs": 88.24362500000007,
+            "p50Ms": 0.6592909999999392,
+            "p99Ms": 3.4046250000001237
+          },
+          "new:update-secret-version": {
+            "attempts": 463,
+            "successes": 463,
+            "errors": {},
+            "maxMs": 100.32533400000011,
+            "p50Ms": 0.8178749999997308,
+            "p99Ms": 3.848584000000301
+          },
+          "new:replicate-secret-version": {
+            "attempts": 464,
+            "successes": 464,
+            "errors": {},
+            "maxMs": 87.62404100000003,
+            "p50Ms": 0.8196669999997539,
+            "p99Ms": 5.438500000000204
+          },
+          "new:redact-secret-version": {
+            "attempts": 466,
+            "successes": 466,
+            "errors": {},
+            "maxMs": 59.703458999999384,
+            "p50Ms": 0.7305829999995694,
+            "p99Ms": 4.790124999999534
+          }
+        },
+        "agree": [
+          {
+            "name": "a secret version is marked redacted exactly when it says when and by whom",
+            "count": 0
+          },
+          {
+            "name": "no secret version from before the migration is redacted or has a parent unless a writer did it",
+            "count": 0
+          }
+        ],
+        "lostWrites": [],
+        "rows": {
+          "identities": 0,
+          "secret_versions_v2": 1002986,
+          "secrets_v2": 200000,
+          "users": 20
+        },
+        "schema": {
+          "identities": {
+            "oid": 234113,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "secret_versions_v2": {
+            "oid": 234129,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              },
+              "version": {
+                "number": 2,
+                "type": "integer",
+                "nullable": false,
+                "default": "1"
+              },
+              "type": {
+                "number": 3,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": "'shared'::character varying"
+              },
+              "key": {
+                "number": 4,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "encryptedValue": {
+                "number": 5,
+                "type": "bytea",
+                "nullable": true,
+                "default": null
+              },
+              "encryptedComment": {
+                "number": 6,
+                "type": "bytea",
+                "nullable": true,
+                "default": null
+              },
+              "reminderNote": {
+                "number": 7,
+                "type": "character varying(255)",
+                "nullable": true,
+                "default": null
+              },
+              "reminderRepeatDays": {
+                "number": 8,
+                "type": "integer",
+                "nullable": true,
+                "default": null
+              },
+              "skipMultilineEncoding": {
+                "number": 9,
+                "type": "boolean",
+                "nullable": true,
+                "default": "false"
+              },
+              "metadata": {
+                "number": 10,
+                "type": "jsonb",
+                "nullable": true,
+                "default": null
+              },
+              "envId": {
+                "number": 11,
+                "type": "uuid",
+                "nullable": true,
+                "default": null
+              },
+              "secretId": {
+                "number": 12,
+                "type": "uuid",
+                "nullable": false,
+                "default": null
+              },
+              "folderId": {
+                "number": 13,
+                "type": "uuid",
+                "nullable": false,
+                "default": null
+              },
+              "userId": {
+                "number": 14,
+                "type": "uuid",
+                "nullable": true,
+                "default": null
+              },
+              "createdAt": {
+                "number": 15,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "updatedAt": {
+                "number": 16,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "userActorId": {
+                "number": 17,
+                "type": "uuid",
+                "nullable": true,
+                "default": null
+              },
+              "identityActorId": {
+                "number": 18,
+                "type": "uuid",
+                "nullable": true,
+                "default": null
+              },
+              "actorType": {
+                "number": 19,
+                "type": "character varying(255)",
+                "nullable": true,
+                "default": null
+              },
+              "parentVersionId": {
+                "number": 20,
+                "type": "uuid",
+                "nullable": true,
+                "default": null
+              },
+              "isRedacted": {
+                "number": 21,
+                "type": "boolean",
+                "nullable": false,
+                "default": "false"
+              },
+              "redactedAt": {
+                "number": 22,
+                "type": "timestamp with time zone",
+                "nullable": true,
+                "default": null
+              },
+              "redactedByUserId": {
+                "number": 23,
+                "type": "uuid",
+                "nullable": true,
+                "default": null
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              },
+              {
+                "definition": "btree (\"folderId\")",
+                "unique": false,
+                "valid": true
+              },
+              {
+                "definition": "btree (\"parentVersionId\")",
+                "unique": false,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"userActorId\") REFERENCES users(id)",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"identityActorId\") REFERENCES identities(id)",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"parentVersionId\") REFERENCES secret_versions_v2(id) ON DELETE SET NULL",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"redactedByUserId\") REFERENCES users(id) ON DELETE SET NULL",
+                "validated": true
+              }
+            ],
+            "triggers": [
+              {
+                "definition": "BEFORE UPDATE ON public.secret_versions_v2 FOR EACH ROW EXECUTE FUNCTION on_update_timestamp()",
+                "enabled": true
+              }
+            ]
+          },
+          "secrets_v2": {
+            "oid": 234119,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              },
+              "version": {
+                "number": 2,
+                "type": "integer",
+                "nullable": false,
+                "default": "1"
+              },
+              "key": {
+                "number": 3,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "encryptedValue": {
+                "number": 4,
+                "type": "bytea",
+                "nullable": true,
+                "default": null
+              },
+              "encryptedComment": {
+                "number": 5,
+                "type": "bytea",
+                "nullable": true,
+                "default": null
+              },
+              "skipMultilineEncoding": {
+                "number": 6,
+                "type": "boolean",
+                "nullable": true,
+                "default": "false"
+              },
+              "folderId": {
+                "number": 7,
+                "type": "uuid",
+                "nullable": false,
+                "default": null
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "users": {
+            "oid": 234107,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          }
+        },
+        "outcome": {
+          "status": "completed"
+        },
+        "inserted": {
+          "secret_versions_v2": 2337
+        }
+      },
+      {
+        "durationMs": 315.55479099999866,
+        "baselineMaxMs": 8.839250000000902,
+        "longestBlockedWriteMs": 288.21049999999923,
+        "writers": {
+          "create-secret-version": {
+            "attempts": 7,
+            "successes": 7,
+            "errors": {},
+            "maxMs": 287.00254099999984,
+            "p50Ms": 0.6698749999995925,
+            "p99Ms": 287.00254099999984
+          },
+          "update-secret": {
+            "attempts": 56,
+            "successes": 56,
+            "errors": {},
+            "maxMs": 2.167250000000422,
+            "p50Ms": 0.265040999998746,
+            "p99Ms": 2.167250000000422
+          },
+          "update-secret-version": {
+            "attempts": 7,
+            "successes": 7,
+            "errors": {},
+            "maxMs": 288.21049999999923,
+            "p50Ms": 0.40295900000091933,
+            "p99Ms": 288.21049999999923
+          }
+        },
+        "locks": {
+          "secret_versions_v2": {
+            "mode": "AccessExclusiveLock",
+            "maxWaitMs": 271.705
+          }
+        },
+        "rewrittenTables": [],
+        "writerErrors": {},
+        "overlap": {
+          "old:create-secret-version": {
+            "attempts": 492,
+            "successes": 492,
+            "errors": {},
+            "maxMs": 9.243082999999388,
+            "p50Ms": 0.7445840000000317,
+            "p99Ms": 1.6427500000008877
+          },
+          "old:update-secret": {
+            "attempts": 496,
+            "successes": 496,
+            "errors": {},
+            "maxMs": 9.345707999998922,
+            "p50Ms": 0.5910409999996773,
+            "p99Ms": 1.5228340000012395
+          },
+          "old:update-secret-version": {
+            "attempts": 493,
+            "successes": 493,
+            "errors": {},
+            "maxMs": 9.184250000000247,
+            "p50Ms": 0.7192500000001019,
+            "p99Ms": 1.6229999999995925
+          },
+          "new:create-secret-version": {
+            "attempts": 492,
+            "successes": 492,
+            "errors": {},
+            "maxMs": 9.068708000000697,
+            "p50Ms": 0.7386660000011034,
+            "p99Ms": 1.6119999999991705
+          },
+          "new:update-secret": {
+            "attempts": 495,
+            "successes": 495,
+            "errors": {},
+            "maxMs": 9.439957999999024,
+            "p50Ms": 0.5647909999988769,
+            "p99Ms": 1.7019170000003214
+          },
+          "new:update-secret-version": {
+            "attempts": 492,
+            "successes": 492,
+            "errors": {},
+            "maxMs": 9.064083999999639,
+            "p50Ms": 0.754332999998951,
+            "p99Ms": 1.6740000000008877
+          },
+          "new:replicate-secret-version": {
+            "attempts": 492,
+            "successes": 492,
+            "errors": {},
+            "maxMs": 2.5623340000001917,
+            "p50Ms": 0.7697079999998095,
+            "p99Ms": 1.4390000000003056
+          },
+          "new:redact-secret-version": {
+            "attempts": 494,
+            "successes": 494,
+            "errors": {},
+            "maxMs": 9.187917000001107,
+            "p50Ms": 0.6572079999987182,
+            "p99Ms": 1.552041000000827
+          }
+        },
+        "agree": [
+          {
+            "name": "a secret version is marked redacted exactly when it says when and by whom",
+            "count": 0
+          },
+          {
+            "name": "no secret version from before the migration is redacted or has a parent unless a writer did it",
+            "count": 0
+          }
+        ],
+        "lostWrites": [],
+        "rows": {
+          "identities": 0,
+          "secret_versions_v2": 1003134,
+          "secrets_v2": 200000,
+          "users": 20
+        },
+        "schema": {
+          "identities": {
+            "oid": 234113,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "secret_versions_v2": {
+            "oid": 234129,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              },
+              "version": {
+                "number": 2,
+                "type": "integer",
+                "nullable": false,
+                "default": "1"
+              },
+              "type": {
+                "number": 3,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": "'shared'::character varying"
+              },
+              "key": {
+                "number": 4,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "encryptedValue": {
+                "number": 5,
+                "type": "bytea",
+                "nullable": true,
+                "default": null
+              },
+              "encryptedComment": {
+                "number": 6,
+                "type": "bytea",
+                "nullable": true,
+                "default": null
+              },
+              "reminderNote": {
+                "number": 7,
+                "type": "character varying(255)",
+                "nullable": true,
+                "default": null
+              },
+              "reminderRepeatDays": {
+                "number": 8,
+                "type": "integer",
+                "nullable": true,
+                "default": null
+              },
+              "skipMultilineEncoding": {
+                "number": 9,
+                "type": "boolean",
+                "nullable": true,
+                "default": "false"
+              },
+              "metadata": {
+                "number": 10,
+                "type": "jsonb",
+                "nullable": true,
+                "default": null
+              },
+              "envId": {
+                "number": 11,
+                "type": "uuid",
+                "nullable": true,
+                "default": null
+              },
+              "secretId": {
+                "number": 12,
+                "type": "uuid",
+                "nullable": false,
+                "default": null
+              },
+              "folderId": {
+                "number": 13,
+                "type": "uuid",
+                "nullable": false,
+                "default": null
+              },
+              "userId": {
+                "number": 14,
+                "type": "uuid",
+                "nullable": true,
+                "default": null
+              },
+              "createdAt": {
+                "number": 15,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "updatedAt": {
+                "number": 16,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "userActorId": {
+                "number": 17,
+                "type": "uuid",
+                "nullable": true,
+                "default": null
+              },
+              "identityActorId": {
+                "number": 18,
+                "type": "uuid",
+                "nullable": true,
+                "default": null
+              },
+              "actorType": {
+                "number": 19,
+                "type": "character varying(255)",
+                "nullable": true,
+                "default": null
+              },
+              "parentVersionId": {
+                "number": 20,
+                "type": "uuid",
+                "nullable": true,
+                "default": null
+              },
+              "isRedacted": {
+                "number": 21,
+                "type": "boolean",
+                "nullable": false,
+                "default": "false"
+              },
+              "redactedAt": {
+                "number": 22,
+                "type": "timestamp with time zone",
+                "nullable": true,
+                "default": null
+              },
+              "redactedByUserId": {
+                "number": 23,
+                "type": "uuid",
+                "nullable": true,
+                "default": null
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              },
+              {
+                "definition": "btree (\"folderId\")",
+                "unique": false,
+                "valid": true
+              },
+              {
+                "definition": "btree (\"parentVersionId\")",
+                "unique": false,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"userActorId\") REFERENCES users(id)",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"identityActorId\") REFERENCES identities(id)",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"parentVersionId\") REFERENCES secret_versions_v2(id) ON DELETE SET NULL",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"redactedByUserId\") REFERENCES users(id) ON DELETE SET NULL",
+                "validated": true
+              }
+            ],
+            "triggers": [
+              {
+                "definition": "BEFORE UPDATE ON public.secret_versions_v2 FOR EACH ROW EXECUTE FUNCTION on_update_timestamp()",
+                "enabled": true
+              }
+            ]
+          },
+          "secrets_v2": {
+            "oid": 234119,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              },
+              "version": {
+                "number": 2,
+                "type": "integer",
+                "nullable": false,
+                "default": "1"
+              },
+              "key": {
+                "number": 3,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "encryptedValue": {
+                "number": 4,
+                "type": "bytea",
+                "nullable": true,
+                "default": null
+              },
+              "encryptedComment": {
+                "number": 5,
+                "type": "bytea",
+                "nullable": true,
+                "default": null
+              },
+              "skipMultilineEncoding": {
+                "number": 6,
+                "type": "boolean",
+                "nullable": true,
+                "default": "false"
+              },
+              "folderId": {
+                "number": 7,
+                "type": "uuid",
+                "nullable": false,
+                "default": null
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "users": {
+            "oid": 234107,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          }
+        },
+        "outcome": {
+          "status": "completed"
+        },
+        "inserted": {
+          "secret_versions_v2": 2475
+        }
+      },
+      {
+        "durationMs": 287.1292910000011,
+        "baselineMaxMs": 14.307042000000365,
+        "longestBlockedWriteMs": 253.15250000000015,
+        "writers": {
+          "create-secret-version": {
+            "attempts": 8,
+            "successes": 8,
+            "errors": {},
+            "maxMs": 253.15250000000015,
+            "p50Ms": 0.3986250000016298,
+            "p99Ms": 253.15250000000015
+          },
+          "update-secret": {
+            "attempts": 52,
+            "successes": 52,
+            "errors": {},
+            "maxMs": 1.1417080000028363,
+            "p50Ms": 0.1959999999999127,
+            "p99Ms": 1.1417080000028363
+          },
+          "update-secret-version": {
+            "attempts": 8,
+            "successes": 8,
+            "errors": {},
+            "maxMs": 253.1077499999992,
+            "p50Ms": 0.44758399999773246,
+            "p99Ms": 253.1077499999992
+          }
+        },
+        "locks": {
+          "secret_versions_v2": {
+            "mode": "AccessExclusiveLock",
+            "maxWaitMs": 239.286
+          }
+        },
+        "rewrittenTables": [],
+        "writerErrors": {},
+        "overlap": {
+          "old:create-secret-version": {
+            "attempts": 492,
+            "successes": 492,
+            "errors": {},
+            "maxMs": 3.0526669999999285,
+            "p50Ms": 0.7684580000022834,
+            "p99Ms": 1.4741250000006403
+          },
+          "old:update-secret": {
+            "attempts": 492,
+            "successes": 492,
+            "errors": {},
+            "maxMs": 9.140583000000333,
+            "p50Ms": 0.573500000002241,
+            "p99Ms": 1.478332999999111
+          },
+          "old:update-secret-version": {
+            "attempts": 491,
+            "successes": 491,
+            "errors": {},
+            "maxMs": 9.408958000003622,
+            "p50Ms": 0.7603329999983544,
+            "p99Ms": 1.5234590000000026
+          },
+          "new:create-secret-version": {
+            "attempts": 492,
+            "successes": 492,
+            "errors": {},
+            "maxMs": 9.264584000000468,
+            "p50Ms": 0.7426660000019183,
+            "p99Ms": 1.4737500000010186
+          },
+          "new:update-secret": {
+            "attempts": 494,
+            "successes": 494,
+            "errors": {},
+            "maxMs": 3.0263749999976426,
+            "p50Ms": 0.6083330000001297,
+            "p99Ms": 1.4049159999995027
+          },
+          "new:update-secret-version": {
+            "attempts": 491,
+            "successes": 491,
+            "errors": {},
+            "maxMs": 9.479166999997688,
+            "p50Ms": 0.7360000000007858,
+            "p99Ms": 1.5141249999978754
+          },
+          "new:replicate-secret-version": {
+            "attempts": 491,
+            "successes": 491,
+            "errors": {},
+            "maxMs": 9.376124999998865,
+            "p50Ms": 0.7871250000025611,
+            "p99Ms": 1.495958999999857
+          },
+          "new:redact-secret-version": {
+            "attempts": 493,
+            "successes": 493,
+            "errors": {},
+            "maxMs": 3.085917000000336,
+            "p50Ms": 0.6952080000010028,
+            "p99Ms": 1.3747910000020056
+          }
+        },
+        "agree": [
+          {
+            "name": "a secret version is marked redacted exactly when it says when and by whom",
+            "count": 0
+          },
+          {
+            "name": "no secret version from before the migration is redacted or has a parent unless a writer did it",
+            "count": 0
+          }
+        ],
+        "lostWrites": [],
+        "rows": {
+          "identities": 0,
+          "secret_versions_v2": 1003138,
+          "secrets_v2": 200000,
+          "users": 20
+        },
+        "schema": {
+          "identities": {
+            "oid": 234113,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "secret_versions_v2": {
+            "oid": 234129,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              },
+              "version": {
+                "number": 2,
+                "type": "integer",
+                "nullable": false,
+                "default": "1"
+              },
+              "type": {
+                "number": 3,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": "'shared'::character varying"
+              },
+              "key": {
+                "number": 4,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "encryptedValue": {
+                "number": 5,
+                "type": "bytea",
+                "nullable": true,
+                "default": null
+              },
+              "encryptedComment": {
+                "number": 6,
+                "type": "bytea",
+                "nullable": true,
+                "default": null
+              },
+              "reminderNote": {
+                "number": 7,
+                "type": "character varying(255)",
+                "nullable": true,
+                "default": null
+              },
+              "reminderRepeatDays": {
+                "number": 8,
+                "type": "integer",
+                "nullable": true,
+                "default": null
+              },
+              "skipMultilineEncoding": {
+                "number": 9,
+                "type": "boolean",
+                "nullable": true,
+                "default": "false"
+              },
+              "metadata": {
+                "number": 10,
+                "type": "jsonb",
+                "nullable": true,
+                "default": null
+              },
+              "envId": {
+                "number": 11,
+                "type": "uuid",
+                "nullable": true,
+                "default": null
+              },
+              "secretId": {
+                "number": 12,
+                "type": "uuid",
+                "nullable": false,
+                "default": null
+              },
+              "folderId": {
+                "number": 13,
+                "type": "uuid",
+                "nullable": false,
+                "default": null
+              },
+              "userId": {
+                "number": 14,
+                "type": "uuid",
+                "nullable": true,
+                "default": null
+              },
+              "createdAt": {
+                "number": 15,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "updatedAt": {
+                "number": 16,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "userActorId": {
+                "number": 17,
+                "type": "uuid",
+                "nullable": true,
+                "default": null
+              },
+              "identityActorId": {
+                "number": 18,
+                "type": "uuid",
+                "nullable": true,
+                "default": null
+              },
+              "actorType": {
+                "number": 19,
+                "type": "character varying(255)",
+                "nullable": true,
+                "default": null
+              },
+              "parentVersionId": {
+                "number": 20,
+                "type": "uuid",
+                "nullable": true,
+                "default": null
+              },
+              "isRedacted": {
+                "number": 21,
+                "type": "boolean",
+                "nullable": false,
+                "default": "false"
+              },
+              "redactedAt": {
+                "number": 22,
+                "type": "timestamp with time zone",
+                "nullable": true,
+                "default": null
+              },
+              "redactedByUserId": {
+                "number": 23,
+                "type": "uuid",
+                "nullable": true,
+                "default": null
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              },
+              {
+                "definition": "btree (\"folderId\")",
+                "unique": false,
+                "valid": true
+              },
+              {
+                "definition": "btree (\"parentVersionId\")",
+                "unique": false,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"userActorId\") REFERENCES users(id)",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"identityActorId\") REFERENCES identities(id)",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"parentVersionId\") REFERENCES secret_versions_v2(id) ON DELETE SET NULL",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"redactedByUserId\") REFERENCES users(id) ON DELETE SET NULL",
+                "validated": true
+              }
+            ],
+            "triggers": [
+              {
+                "definition": "BEFORE UPDATE ON public.secret_versions_v2 FOR EACH ROW EXECUTE FUNCTION on_update_timestamp()",
+                "enabled": true
+              }
+            ]
+          },
+          "secrets_v2": {
+            "oid": 234119,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              },
+              "version": {
+                "number": 2,
+                "type": "integer",
+                "nullable": false,
+                "default": "1"
+              },
+              "key": {
+                "number": 3,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "encryptedValue": {
+                "number": 4,
+                "type": "bytea",
+                "nullable": true,
+                "default": null
+              },
+              "encryptedComment": {
+                "number": 5,
+                "type": "bytea",
+                "nullable": true,
+                "default": null
+              },
+              "skipMultilineEncoding": {
+                "number": 6,
+                "type": "boolean",
+                "nullable": true,
+                "default": "false"
+              },
+              "folderId": {
+                "number": 7,
+                "type": "uuid",
+                "nullable": false,
+                "default": null
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "users": {
+            "oid": 234107,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          }
+        },
+        "outcome": {
+          "status": "completed"
+        },
+        "inserted": {
+          "secret_versions_v2": 2473
+        }
+      }
+    ],
+    "startedAt": "2026-12-19T23:08:19.276Z",
+    "finishedAt": "2026-12-19T23:08:41.835Z",
+    "missing": [],
+    "loosened": [],
+    "destroyed": []
+  }
+}

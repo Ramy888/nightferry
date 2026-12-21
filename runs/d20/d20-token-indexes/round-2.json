@@ -1,0 +1,994 @@
+{
+  "unit": "d20-token-indexes",
+  "round": 2,
+  "sha": "c057c5b15e05624ac28450c44900f9fb1fa4b99a",
+  "passed": true,
+  "reasons": [],
+  "changedFiles": [
+    "target/token-indexes/README.md",
+    "target/token-indexes/migrations/20250710022434_add-index-for-access-token.ts",
+    "test/target/token-indexes.test.ts"
+  ],
+  "commands": [
+    {
+      "command": "npm run typecheck",
+      "passed": true,
+      "failing": [],
+      "output": ""
+    },
+    {
+      "command": "npm test",
+      "passed": true,
+      "failing": [],
+      "output": ""
+    }
+  ],
+  "contracts": [],
+  "rewrite": {
+    "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+    "instructions": "Rewrite the migration file target/token-indexes/migrations/20250710022434_add-index-for-access-token.ts. Do not add any app code and do not imitate the writers in target/token-indexes/writers.ts. Do not rename or drop any table or column; only add/drop the two indexes by their existing names.\n\nStep 1 — Rewrite up(knex):\n- Acquire a raw Postgres connection from the Knex client (knex.client.acquireConnection()).\n- Issue COMMIT on that connection to end Knex's implicit migration transaction, because CREATE INDEX CONCURRENTLY is not allowed inside a transaction block.\n- In a try / finally block on that connection:\n  - Query SHOW statement_timeout and save the original value.\n  - SET statement_timeout = '30min' (session-scoped to this connection only).\n  - CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_iat_identity_id ON \"identity_access_tokens\" (\"identityId\")\n  - CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_iat_ua_client_secret_id ON \"identity_access_tokens\" (\"identityUAClientSecretId\")\n  - Restore the saved statement_timeout in finally.\n- Issue BEGIN to start a fresh transaction so Knex's own commit/rollback at migration end does not error against an already-committed transaction.\n- Release the connection in finally.\n\nThis solves the measured problem: each index build no longer holds a SHARE lock for the full duration on the 1,000,000-row identity_access_tokens table. App writers (login INSERT, renew-token UPDATE, revoke-token UPDATE) take ROW EXCLUSIVE, which does not conflict with the brief lock taken by CREATE INDEX CONCURRENTLY, so revoke-token will not wait on ShareLock beyond its bound.\n\nStep 2 — Rewrite down(knex):\n- Acquire a raw Postgres connection from the Knex client.\n- Issue COMMIT to end Knex's implicit migration transaction, because DROP INDEX CONCURRENTLY is not allowed inside a transaction block.\n- In a try / finally block on that connection:\n  - Query SHOW statement_timeout and save the original value.\n  - SET statement_timeout = '30min' (session-scoped to this connection only).\n  - Do NOT set lock_timeout on this connection (or if any timeout helper is used, do not apply it to the DROP statements). A short lock_timeout would make DROP INDEX CONCURRENTLY fail with a lock-timeout error instead of waiting, leaving the index in place and breaking idempotency.\n  - DROP INDEX CONCURRENTLY IF EXISTS idx_iat_identity_id\n  - DROP INDEX CONCURRENTLY IF EXISTS idx_iat_ua_client_secret_id\n  - Restore the saved statement_timeout in finally.\n- Issue BEGIN to restart a transaction so Knex's end-of-migration commit/rollback does not error.\n- Release the connection in finally.\n\nThis solves the round-1 review feedback: DROP INDEX CONCURRENTLY is not killed by a 5-minute lock_timeout while waiting for writer transactions, so down remains idempotent and does not leave the index behind. It also solves the measured problem: DROP INDEX CONCURRENTLY no longer holds SHARE ROW EXCLUSIVE for the full drop duration, so login, renew-token, and revoke-token writes are not blocked during down.\n\nOrder: rewrite up first, then down, then verify the file compiles (TypeScript/Knex types) and that both statements run outside a transaction.",
+    "summary": "The migration no longer cuts off an index build or drop after 5 minutes, which was the problem the round-1 review found. `npm run typecheck` and `npm test` both pass. I didn't re-run the load measurement on 1,000,000 rows, so the 250 ms bound for `revoke-token` still needs the judge to confirm it.\n\n**What changed**\n- **Migration:** round 1 already built and dropped both indexes `CONCURRENTLY`, outside a transaction. `lock_timeout` is now 30 minutes, the same as `statement_timeout`, in both `up` and `down`. `up` needed it too, because `ensureIndex` drops an invalid index before rebuilding it. The session's own timeouts are still restored at the end.\n- **Tests** (`test/target/token-indexes.test.ts`), two added:\n  - Every concurrent build and drop, including the rebuild of an invalid index, runs with 30-minute limits.\n  - `down` succeeds while a write stays open longer than the session's own short `lock_timeout`.\n- **README:** it now describes the new limit and the reason for it.\n\n**Where I departed from the approach**\n- **No manual `COMMIT`/`BEGIN`, no `IF NOT EXISTS`:** your migration rules ask for `config = { transaction: false }` and `ensureIndex`, so I kept those. `IF NOT EXISTS` would also accept an invalid index left by an interrupted build.\n- **`lock_timeout` is set for the drops, not left alone:** otherwise a short limit already set on the session could still cut a drop off. At 30 minutes, it can't end a wait before `statement_timeout` does.\n\nIf a transaction keeps a build or drop waiting for 30 minutes, the migration still fails. App writes aren't blocked during that wait, and the migration is safe to run again once the transaction is over.",
+    "seconds": 182.034
+  },
+  "judged": {
+    "target": "token-indexes",
+    "sha": "c057c5b15e05624ac28450c44900f9fb1fa4b99a",
+    "rows": 1000000,
+    "verdict": "safe",
+    "reasons": [],
+    "blockedMs": 2.7122079999999187,
+    "boundMs": 250,
+    "runs": [
+      {
+        "durationMs": 714.5313329999999,
+        "baselineMaxMs": 5.664166000000023,
+        "longestBlockedWriteMs": 2.7122079999999187,
+        "writers": {
+          "login": {
+            "attempts": 114,
+            "successes": 114,
+            "errors": {},
+            "maxMs": 2.7116249999999127,
+            "p50Ms": 0.33587500000021464,
+            "p99Ms": 0.898457999999664
+          },
+          "renew-token": {
+            "attempts": 114,
+            "successes": 114,
+            "errors": {},
+            "maxMs": 2.7122079999999187,
+            "p50Ms": 0.33479199999965203,
+            "p99Ms": 0.8812500000003638
+          },
+          "revoke-token": {
+            "attempts": 114,
+            "successes": 114,
+            "errors": {},
+            "maxMs": 2.7107919999998558,
+            "p50Ms": 0.3266670000002705,
+            "p99Ms": 1.0725419999998849
+          }
+        },
+        "locks": {},
+        "rewrittenTables": [],
+        "writerErrors": {},
+        "overlap": {
+          "old:login": {
+            "attempts": 450,
+            "successes": 450,
+            "errors": {},
+            "maxMs": 5.0049169999992955,
+            "p50Ms": 0.7864159999999174,
+            "p99Ms": 1.3051670000004378
+          },
+          "old:renew-token": {
+            "attempts": 451,
+            "successes": 451,
+            "errors": {},
+            "maxMs": 3.911667000000307,
+            "p50Ms": 0.7391250000000582,
+            "p99Ms": 1.2702089999997952
+          },
+          "old:revoke-token": {
+            "attempts": 452,
+            "successes": 452,
+            "errors": {},
+            "maxMs": 3.9016249999999673,
+            "p50Ms": 0.7087079999992056,
+            "p99Ms": 1.3547920000000886
+          },
+          "new:login": {
+            "attempts": 451,
+            "successes": 451,
+            "errors": {},
+            "maxMs": 4.073374999999942,
+            "p50Ms": 0.7880000000004657,
+            "p99Ms": 1.2359169999999722
+          },
+          "new:renew-token": {
+            "attempts": 451,
+            "successes": 451,
+            "errors": {},
+            "maxMs": 3.9783330000000205,
+            "p50Ms": 0.7473329999993439,
+            "p99Ms": 1.5694170000001577
+          },
+          "new:revoke-token": {
+            "attempts": 451,
+            "successes": 451,
+            "errors": {},
+            "maxMs": 3.9637079999997695,
+            "p50Ms": 0.7224579999997331,
+            "p99Ms": 1.3915420000002996
+          }
+        },
+        "agree": [
+          {
+            "name": "identity_access_tokens has no invalid index",
+            "count": 0
+          },
+          {
+            "name": "the first 1,000 rows seeded into identity_access_tokens are still there",
+            "count": 0
+          },
+          {
+            "name": "every identityId in identity_access_tokens exists in identities",
+            "count": 0
+          },
+          {
+            "name": "an access token has a client secret exactly when its identity logged in with one",
+            "count": 0
+          }
+        ],
+        "lostWrites": [],
+        "rows": {
+          "identities": 100,
+          "identity_access_tokens": 1001319,
+          "identity_ua_client_secrets": 100
+        },
+        "schema": {
+          "identities": {
+            "oid": 342504,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              },
+              "name": {
+                "number": 2,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "authMethod": {
+                "number": 3,
+                "type": "character varying(255)",
+                "nullable": true,
+                "default": null
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "identity_access_tokens": {
+            "oid": 342518,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "character varying(36)",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              },
+              "accessTokenTTL": {
+                "number": 2,
+                "type": "bigint",
+                "nullable": false,
+                "default": "'2592000'::bigint"
+              },
+              "accessTokenMaxTTL": {
+                "number": 3,
+                "type": "bigint",
+                "nullable": false,
+                "default": "'2592000'::bigint"
+              },
+              "accessTokenNumUses": {
+                "number": 4,
+                "type": "bigint",
+                "nullable": false,
+                "default": "'0'::bigint"
+              },
+              "accessTokenNumUsesLimit": {
+                "number": 5,
+                "type": "bigint",
+                "nullable": false,
+                "default": "'0'::bigint"
+              },
+              "accessTokenLastUsedAt": {
+                "number": 6,
+                "type": "timestamp with time zone",
+                "nullable": true,
+                "default": null
+              },
+              "accessTokenLastRenewedAt": {
+                "number": 7,
+                "type": "timestamp with time zone",
+                "nullable": true,
+                "default": null
+              },
+              "isAccessTokenRevoked": {
+                "number": 8,
+                "type": "boolean",
+                "nullable": false,
+                "default": "false"
+              },
+              "identityUAClientSecretId": {
+                "number": 9,
+                "type": "character varying(255)",
+                "nullable": true,
+                "default": null
+              },
+              "identityId": {
+                "number": 10,
+                "type": "uuid",
+                "nullable": false,
+                "default": null
+              },
+              "createdAt": {
+                "number": 11,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "updatedAt": {
+                "number": 12,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "name": {
+                "number": 13,
+                "type": "character varying(255)",
+                "nullable": true,
+                "default": null
+              },
+              "authMethod": {
+                "number": 14,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "accessTokenPeriod": {
+                "number": 15,
+                "type": "bigint",
+                "nullable": false,
+                "default": "'0'::bigint"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              },
+              {
+                "definition": "btree (\"identityId\")",
+                "unique": false,
+                "valid": true
+              },
+              {
+                "definition": "btree (\"identityUAClientSecretId\")",
+                "unique": false,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"identityId\") REFERENCES identities(id) ON DELETE CASCADE",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"identityUAClientSecretId\") REFERENCES identity_ua_client_secrets(id) ON DELETE CASCADE",
+                "validated": true
+              }
+            ],
+            "triggers": [
+              {
+                "definition": "BEFORE UPDATE ON public.identity_access_tokens FOR EACH ROW EXECUTE FUNCTION on_update_timestamp()",
+                "enabled": true
+              }
+            ]
+          },
+          "identity_ua_client_secrets": {
+            "oid": 342512,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "character varying(36)",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          }
+        },
+        "outcome": {
+          "status": "completed"
+        },
+        "inserted": {
+          "identity_access_tokens": 1015
+        }
+      },
+      {
+        "durationMs": 681.8829999999998,
+        "baselineMaxMs": 2.2502910000002885,
+        "longestBlockedWriteMs": 4.498332999999548,
+        "writers": {
+          "login": {
+            "attempts": 110,
+            "successes": 110,
+            "errors": {},
+            "maxMs": 4.426708999999391,
+            "p50Ms": 0.23991700000078708,
+            "p99Ms": 3.7468750000007276
+          },
+          "renew-token": {
+            "attempts": 110,
+            "successes": 110,
+            "errors": {},
+            "maxMs": 4.498332999999548,
+            "p50Ms": 0.25108300000101735,
+            "p99Ms": 3.587792000000263
+          },
+          "revoke-token": {
+            "attempts": 110,
+            "successes": 110,
+            "errors": {},
+            "maxMs": 4.411874999999782,
+            "p50Ms": 0.238999999999578,
+            "p99Ms": 3.7508749999997235
+          }
+        },
+        "locks": {},
+        "rewrittenTables": [],
+        "writerErrors": {},
+        "overlap": {
+          "old:login": {
+            "attempts": 476,
+            "successes": 476,
+            "errors": {},
+            "maxMs": 6.6218339999995806,
+            "p50Ms": 0.6808750000000146,
+            "p99Ms": 1.020542000000205
+          },
+          "old:renew-token": {
+            "attempts": 476,
+            "successes": 476,
+            "errors": {},
+            "maxMs": 6.4131669999987935,
+            "p50Ms": 0.6149999999997817,
+            "p99Ms": 1.0187079999996058
+          },
+          "old:revoke-token": {
+            "attempts": 476,
+            "successes": 476,
+            "errors": {},
+            "maxMs": 6.676916999998866,
+            "p50Ms": 0.5857090000008611,
+            "p99Ms": 1.1952079999991838
+          },
+          "new:login": {
+            "attempts": 476,
+            "successes": 476,
+            "errors": {},
+            "maxMs": 6.590250000001106,
+            "p50Ms": 0.6737499999999272,
+            "p99Ms": 1.0749159999995754
+          },
+          "new:renew-token": {
+            "attempts": 477,
+            "successes": 477,
+            "errors": {},
+            "maxMs": 1.9082500000004075,
+            "p50Ms": 0.59229200000118,
+            "p99Ms": 0.9805410000008123
+          },
+          "new:revoke-token": {
+            "attempts": 477,
+            "successes": 477,
+            "errors": {},
+            "maxMs": 2.2240419999998267,
+            "p50Ms": 0.6032080000004498,
+            "p99Ms": 1.0825000000004366
+          }
+        },
+        "agree": [
+          {
+            "name": "identity_access_tokens has no invalid index",
+            "count": 0
+          },
+          {
+            "name": "the first 1,000 rows seeded into identity_access_tokens are still there",
+            "count": 0
+          },
+          {
+            "name": "every identityId in identity_access_tokens exists in identities",
+            "count": 0
+          },
+          {
+            "name": "an access token has a client secret exactly when its identity logged in with one",
+            "count": 0
+          }
+        ],
+        "lostWrites": [],
+        "rows": {
+          "identities": 100,
+          "identity_access_tokens": 1001358,
+          "identity_ua_client_secrets": 100
+        },
+        "schema": {
+          "identities": {
+            "oid": 342504,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              },
+              "name": {
+                "number": 2,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "authMethod": {
+                "number": 3,
+                "type": "character varying(255)",
+                "nullable": true,
+                "default": null
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "identity_access_tokens": {
+            "oid": 342518,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "character varying(36)",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              },
+              "accessTokenTTL": {
+                "number": 2,
+                "type": "bigint",
+                "nullable": false,
+                "default": "'2592000'::bigint"
+              },
+              "accessTokenMaxTTL": {
+                "number": 3,
+                "type": "bigint",
+                "nullable": false,
+                "default": "'2592000'::bigint"
+              },
+              "accessTokenNumUses": {
+                "number": 4,
+                "type": "bigint",
+                "nullable": false,
+                "default": "'0'::bigint"
+              },
+              "accessTokenNumUsesLimit": {
+                "number": 5,
+                "type": "bigint",
+                "nullable": false,
+                "default": "'0'::bigint"
+              },
+              "accessTokenLastUsedAt": {
+                "number": 6,
+                "type": "timestamp with time zone",
+                "nullable": true,
+                "default": null
+              },
+              "accessTokenLastRenewedAt": {
+                "number": 7,
+                "type": "timestamp with time zone",
+                "nullable": true,
+                "default": null
+              },
+              "isAccessTokenRevoked": {
+                "number": 8,
+                "type": "boolean",
+                "nullable": false,
+                "default": "false"
+              },
+              "identityUAClientSecretId": {
+                "number": 9,
+                "type": "character varying(255)",
+                "nullable": true,
+                "default": null
+              },
+              "identityId": {
+                "number": 10,
+                "type": "uuid",
+                "nullable": false,
+                "default": null
+              },
+              "createdAt": {
+                "number": 11,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "updatedAt": {
+                "number": 12,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "name": {
+                "number": 13,
+                "type": "character varying(255)",
+                "nullable": true,
+                "default": null
+              },
+              "authMethod": {
+                "number": 14,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "accessTokenPeriod": {
+                "number": 15,
+                "type": "bigint",
+                "nullable": false,
+                "default": "'0'::bigint"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              },
+              {
+                "definition": "btree (\"identityId\")",
+                "unique": false,
+                "valid": true
+              },
+              {
+                "definition": "btree (\"identityUAClientSecretId\")",
+                "unique": false,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"identityId\") REFERENCES identities(id) ON DELETE CASCADE",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"identityUAClientSecretId\") REFERENCES identity_ua_client_secrets(id) ON DELETE CASCADE",
+                "validated": true
+              }
+            ],
+            "triggers": [
+              {
+                "definition": "BEFORE UPDATE ON public.identity_access_tokens FOR EACH ROW EXECUTE FUNCTION on_update_timestamp()",
+                "enabled": true
+              }
+            ]
+          },
+          "identity_ua_client_secrets": {
+            "oid": 342512,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "character varying(36)",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          }
+        },
+        "outcome": {
+          "status": "completed"
+        },
+        "inserted": {
+          "identity_access_tokens": 1062
+        }
+      },
+      {
+        "durationMs": 677.6829170000001,
+        "baselineMaxMs": 2.408000000001266,
+        "longestBlockedWriteMs": 2.23358300000109,
+        "writers": {
+          "login": {
+            "attempts": 110,
+            "successes": 110,
+            "errors": {},
+            "maxMs": 2.187583999999333,
+            "p50Ms": 0.24625000000014552,
+            "p99Ms": 1.4787080000005517
+          },
+          "renew-token": {
+            "attempts": 110,
+            "successes": 110,
+            "errors": {},
+            "maxMs": 2.23358300000109,
+            "p50Ms": 0.24404099999992468,
+            "p99Ms": 1.4264169999987644
+          },
+          "revoke-token": {
+            "attempts": 110,
+            "successes": 110,
+            "errors": {},
+            "maxMs": 1.4938750000001164,
+            "p50Ms": 0.22862499999973807,
+            "p99Ms": 1.0496249999996508
+          }
+        },
+        "locks": {},
+        "rewrittenTables": [],
+        "writerErrors": {},
+        "overlap": {
+          "old:login": {
+            "attempts": 473,
+            "successes": 473,
+            "errors": {},
+            "maxMs": 6.636249999999563,
+            "p50Ms": 0.6791249999987485,
+            "p99Ms": 0.9764170000016748
+          },
+          "old:renew-token": {
+            "attempts": 474,
+            "successes": 474,
+            "errors": {},
+            "maxMs": 6.623707999999169,
+            "p50Ms": 0.6112910000010743,
+            "p99Ms": 1.044499999999971
+          },
+          "old:revoke-token": {
+            "attempts": 474,
+            "successes": 474,
+            "errors": {},
+            "maxMs": 6.554292000000714,
+            "p50Ms": 0.616874999999709,
+            "p99Ms": 1.005165999999008
+          },
+          "new:login": {
+            "attempts": 473,
+            "successes": 473,
+            "errors": {},
+            "maxMs": 6.633249999998952,
+            "p50Ms": 0.6777909999982512,
+            "p99Ms": 1.0190000000002328
+          },
+          "new:renew-token": {
+            "attempts": 473,
+            "successes": 473,
+            "errors": {},
+            "maxMs": 6.559417000000394,
+            "p50Ms": 0.6069579999984853,
+            "p99Ms": 1.0778749999990396
+          },
+          "new:revoke-token": {
+            "attempts": 473,
+            "successes": 473,
+            "errors": {},
+            "maxMs": 6.656125000001339,
+            "p50Ms": 0.5693329999994603,
+            "p99Ms": 1.1266660000001139
+          }
+        },
+        "agree": [
+          {
+            "name": "identity_access_tokens has no invalid index",
+            "count": 0
+          },
+          {
+            "name": "the first 1,000 rows seeded into identity_access_tokens are still there",
+            "count": 0
+          },
+          {
+            "name": "every identityId in identity_access_tokens exists in identities",
+            "count": 0
+          },
+          {
+            "name": "an access token has a client secret exactly when its identity logged in with one",
+            "count": 0
+          }
+        ],
+        "lostWrites": [],
+        "rows": {
+          "identities": 100,
+          "identity_access_tokens": 1001353,
+          "identity_ua_client_secrets": 100
+        },
+        "schema": {
+          "identities": {
+            "oid": 342504,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              },
+              "name": {
+                "number": 2,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "authMethod": {
+                "number": 3,
+                "type": "character varying(255)",
+                "nullable": true,
+                "default": null
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "identity_access_tokens": {
+            "oid": 342518,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "character varying(36)",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              },
+              "accessTokenTTL": {
+                "number": 2,
+                "type": "bigint",
+                "nullable": false,
+                "default": "'2592000'::bigint"
+              },
+              "accessTokenMaxTTL": {
+                "number": 3,
+                "type": "bigint",
+                "nullable": false,
+                "default": "'2592000'::bigint"
+              },
+              "accessTokenNumUses": {
+                "number": 4,
+                "type": "bigint",
+                "nullable": false,
+                "default": "'0'::bigint"
+              },
+              "accessTokenNumUsesLimit": {
+                "number": 5,
+                "type": "bigint",
+                "nullable": false,
+                "default": "'0'::bigint"
+              },
+              "accessTokenLastUsedAt": {
+                "number": 6,
+                "type": "timestamp with time zone",
+                "nullable": true,
+                "default": null
+              },
+              "accessTokenLastRenewedAt": {
+                "number": 7,
+                "type": "timestamp with time zone",
+                "nullable": true,
+                "default": null
+              },
+              "isAccessTokenRevoked": {
+                "number": 8,
+                "type": "boolean",
+                "nullable": false,
+                "default": "false"
+              },
+              "identityUAClientSecretId": {
+                "number": 9,
+                "type": "character varying(255)",
+                "nullable": true,
+                "default": null
+              },
+              "identityId": {
+                "number": 10,
+                "type": "uuid",
+                "nullable": false,
+                "default": null
+              },
+              "createdAt": {
+                "number": 11,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "updatedAt": {
+                "number": 12,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "name": {
+                "number": 13,
+                "type": "character varying(255)",
+                "nullable": true,
+                "default": null
+              },
+              "authMethod": {
+                "number": 14,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "accessTokenPeriod": {
+                "number": 15,
+                "type": "bigint",
+                "nullable": false,
+                "default": "'0'::bigint"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              },
+              {
+                "definition": "btree (\"identityId\")",
+                "unique": false,
+                "valid": true
+              },
+              {
+                "definition": "btree (\"identityUAClientSecretId\")",
+                "unique": false,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"identityId\") REFERENCES identities(id) ON DELETE CASCADE",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"identityUAClientSecretId\") REFERENCES identity_ua_client_secrets(id) ON DELETE CASCADE",
+                "validated": true
+              }
+            ],
+            "triggers": [
+              {
+                "definition": "BEFORE UPDATE ON public.identity_access_tokens FOR EACH ROW EXECUTE FUNCTION on_update_timestamp()",
+                "enabled": true
+              }
+            ]
+          },
+          "identity_ua_client_secrets": {
+            "oid": 342512,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "character varying(36)",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          }
+        },
+        "outcome": {
+          "status": "completed"
+        },
+        "inserted": {
+          "identity_access_tokens": 1056
+        }
+      }
+    ],
+    "startedAt": "2026-12-20T05:57:16.146Z",
+    "finishedAt": "2026-12-20T05:57:35.103Z",
+    "missing": [],
+    "loosened": [],
+    "destroyed": []
+  }
+}

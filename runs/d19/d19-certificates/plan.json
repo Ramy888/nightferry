@@ -1,0 +1,57 @@
+{
+  "unit": "d19-certificates",
+  "round": 1,
+  "sha": "60687f8ddb84c07e0d3c4b77311aafdfe580944d",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "risks": [
+    {
+      "statement": "await knex.schema.alterTable(TableName.PkiApiEnrollmentConfig, (t) => { t.renameColumn(\"autoRenewDays\", \"renewBeforeDays\"); });",
+      "lock": "ACCESS EXCLUSIVE on \"pki_api_enrollment_configs\"",
+      "blocks": "create-api-config and update-api-config",
+      "why": "RENAME COLUMN requires ACCESS EXCLUSIVE; it conflicts with INSERT/UPDATE (ROW EXCLUSIVE). On a 10k-row table the metadata change is fast, but if the migration runs inside a transaction the lock is held until commit, so writers on that table queue or fail with lock-timeout errors."
+    },
+    {
+      "statement": "await knex.schema.alterTable(TableName.Certificate, (t) => { t.integer(\"renewBeforeDays\").nullable(); t.uuid(\"renewedFromCertificateId\").nullable(); t.uuid(\"renewedByCertificateId\").nullable(); t.text(\"renewalError\").nullable(); t.string(\"keyAlgorithm\").nullable(); t.string(\"signatureAlgorithm\").nullable(); t.foreign(\"renewedFromCertificateId\").references(\"id\").inTable(TableName.Certificate).onDelete(\"SET NULL\"); t.foreign(\"renewedByCertificateId\").references(\"id\").inTable(TableName.Certificate).onDelete(\"SET NULL\"); t.index(\"renewedFromCertificateId\"); t.index(\"renewedByCertificateId\"); t.index(\"renewBeforeDays\"); });",
+      "lock": "ACCESS EXCLUSIVE on \"certificates\" for the ALTER TABLE ADD COLUMN / ADD CONSTRAINT parts; SHARE on \"certificates\" for each CREATE INDEX",
+      "blocks": "issue-certificate (INSERT) and revoke-certificate (UPDATE) on \"certificates\"",
+      "why": "Adding six nullable columns without defaults is metadata-only in modern Postgres but still takes ACCESS EXCLUSIVE on \"certificates\", which conflicts with INSERT/UPDATE. Adding two self-referential foreign keys also requires ACCESS EXCLUSIVE and validates existing rows. Each plain CREATE INDEX takes SHARE and scans all 1,000,000 rows, so index builds are slow; held inside one transaction they serialize behind the exclusive lock and extend the outage for writers."
+    },
+    {
+      "statement": "t.dropColumn(\"renewBeforeDays\"); t.dropColumn(\"renewedFromCertificateId\"); t.dropColumn(\"renewedByCertificateId\"); t.dropColumn(\"renewalError\"); t.dropColumn(\"keyAlgorithm\"); t.dropColumn(\"signatureAlgorithm\");",
+      "lock": "ACCESS EXCLUSIVE on \"certificates\"",
+      "blocks": "issue-certificate and revoke-certificate",
+      "why": "Dropping columns rewrites the table on older Postgres and always takes ACCESS EXCLUSIVE; with 1,000,000 rows a rewrite is slow and blocks all INSERT/UPDATE for the duration."
+    },
+    {
+      "statement": "t.dropForeign([\"renewedFromCertificateId\"]); t.dropForeign([\"renewedByCertificateId\"]); t.dropIndex(\"renewedFromCertificateId\"); t.dropIndex(\"renewedByCertificateId\"); t.dropIndex(\"renewBeforeDays\");",
+      "lock": "ACCESS EXCLUSIVE on \"certificates\"",
+      "blocks": "issue-certificate and revoke-certificate",
+      "why": "Dropping constraints and indexes requires ACCESS EXCLUSIVE on \"certificates\", conflicting with INSERT/UPDATE. Dropping three indexes on a 1M-row table also does metadata work under that exclusive lock."
+    },
+    {
+      "statement": "await knex.schema.alterTable(TableName.PkiApiEnrollmentConfig, (t) => { t.renameColumn(\"renewBeforeDays\", \"autoRenewDays\"); });",
+      "lock": "ACCESS EXCLUSIVE on \"pki_api_enrollment_configs\"",
+      "blocks": "create-api-config and update-api-config",
+      "why": "Reverse rename takes ACCESS EXCLUSIVE on the 10k-row config table, blocking INSERT/UPDATE until it completes (or until transaction commit if bundled)."
+    }
+  ],
+  "breaksRunningApp": [
+    {
+      "writer": "create-api-config",
+      "reason": "After `up`, column `autoRenewDays` on \"pki_api_enrollment_configs\" has been renamed to `renewBeforeDays`, so `insert into \"pki_api_enrollment_configs\" (\"autoRenew\", \"autoRenewDays\") values ($1, $2) returning *` fails with a missing-column error."
+    },
+    {
+      "writer": "update-api-config",
+      "reason": "After `up`, column `autoRenewDays` on \"pki_api_enrollment_configs\" has been renamed to `renewBeforeDays`, so `update \"pki_api_enrollment_configs\" set \"autoRenew\" = $1, \"autoRenewDays\" = $2 where \"id\" = $3 returning *` fails with a missing-column error."
+    },
+    {
+      "writer": "issue-certificate",
+      "reason": "While the migration holds ACCESS EXCLUSIVE on \"certificates\" (add columns, add foreign keys, build indexes), INSERTs from `issue-certificate` block; after migration the insert itself still succeeds because the new columns are nullable and not referenced."
+    },
+    {
+      "writer": "revoke-certificate",
+      "reason": "While the migration holds ACCESS EXCLUSIVE on \"certificates\", UPDATEs from `revoke-certificate` block; after migration the update still succeeds because it does not touch the new columns."
+    }
+  ],
+  "approach": "Run the migration outside a single long transaction or split it into small steps. Rename the config column in its own quick step and update the app writers to use `renewBeforeDays` before deploying the certificate-table changes. Add the six nullable certificate columns in one metadata-only ALTER TABLE, then add the two self-referential foreign keys and three indexes separately using `CREATE INDEX CONCURRENTLY` (or `ADD CONSTRAINT ... NOT VALID` followed by `VALIDATE CONSTRAINT`) so `certificates` stays available for `issue-certificate` and `revoke-certificate`. Only take the brief ACCESS EXCLUSIVE for each individual step, and verify the app code no longer references `autoRenewDays` on `pki_api_enrollment_configs` before running the rename."
+}

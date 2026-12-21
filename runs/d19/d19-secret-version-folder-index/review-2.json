@@ -1,0 +1,29 @@
+{
+  "unit": "d19-secret-version-folder-index",
+  "round": 2,
+  "sha": "e25c7edd350fd3472dafd88e935e08fabc131bbd",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "verdict": "send_back",
+  "sentBack": false,
+  "findings": [],
+  "dropped": [
+    {
+      "file": "target/secret-version-folder-index/migrations/20241213122320_add-index-for-secret-version-v2-folder.ts",
+      "quote": "if (!(await knex.schema.hasColumn(TableName.SecretVersionV2, \"folderId\"))) return;\n  const client: Client = await knex.client.acquireConnection();\n  try {\n    await ensureIndex({\n      client,\n      name: INDEX_NAME,\n      createSql: `CREATE INDEX CONCURRENTLY \\\"${INDEX_NAME}\\\" ON \\\"${TableName.SecretVersionV2}\\\" (\\\"folderId\\\")`,\n      waitMs: BUILD_WAIT_MS,\n    });\n  } finally {\n    await knex.client.releaseConnection(client);\n  }",
+      "problem": "If acquireConnection throws, client is never assigned and the finally block references an uninitialized const, masking the connection failure with a ReferenceError instead of releasing anything.",
+      "change": "Declare client outside the try, assign it only after acquireConnection succeeds, and release it in finally only when it was assigned."
+    },
+    {
+      "file": "target/secret-version-folder-index/migrations/20241213122320_add-index-for-secret-version-v2-folder.ts",
+      "quote": "export async function down(knex: Knex): Promise<void> {\n  if (await knex.schema.hasColumn(TableName.SecretVersionV2, \"folderId\")) {\n    await knex.raw(`DROP INDEX CONCURRENTLY IF EXISTS \\\"${INDEX_NAME}\\\"`);\n  }\n}",
+      "problem": "down runs DROP INDEX CONCURRENTLY through the shared knex instance, which on this project's migration runner may execute inside a transaction even though config disables one for up, and CONCURRENTLY cannot run inside a transaction.",
+      "change": "Acquire a dedicated connection for down (as up does) and run the raw DROP on that client outside any transaction, releasing it in a finally block."
+    },
+    {
+      "file": "test/target/secret-version-folder-index-migration.test.ts",
+      "quote": "await interruptBuild();\n    expect(await indexes()).toMatchObject([{ valid: false }]);\n    await migrate();\n    expect(await indexes()).toEqual(BUILT);",
+      "problem": "The interrupted-build test migrates against a database that already has the migration recorded as completed, so up will not re-run and ensureIndex never gets a chance to drop and rebuild the invalid index; the test passes without exercising resume.",
+      "change": "Delete the knex_migrations row for this migration before the re-run so up actually executes and rebuilds the invalid index."
+    }
+  ]
+}

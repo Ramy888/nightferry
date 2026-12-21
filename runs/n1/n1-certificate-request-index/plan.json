@@ -1,0 +1,47 @@
+{
+  "unit": "n1-certificate-request-index",
+  "round": 1,
+  "sha": "df880c60cbfeef3e337be311d8965ab0d55a05ef",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "risks": [
+    {
+      "statement": "await knex.schema.alterTable(TableName.CertificateRequests, (t) => { t.index(CERTIFICATE_ID_INDEX.columns, CERTIFICATE_ID_INDEX.name); });",
+      "lock": "SHARE table lock on certificate_requests held for the entire CREATE INDEX scan (non-concurrent CREATE INDEX via ALTER TABLE ADD INDEX)",
+      "blocks": "INSERT and UPDATE on certificate_requests — create-certificate-request and attach-certificate",
+      "why": "CREATE INDEX (not CONCURRENTLY) takes SHARE, which conflicts with the ROW EXCLUSIVE lock that INSERT/UPDATE hold. certificate_requests has 1,000,000 rows, so scanning and sorting (certificateId, createdAt) holds the lock for seconds; each writer statement waits and may hit its lock/statement timeout and fail."
+    },
+    {
+      "statement": "await knex.schema.alterTable(idx.table, (t) => { t.index([idx.column], idx.name, { predicate: knex.whereNotNull(idx.column) }); });",
+      "lock": "SHARE table lock on the altered table held for the entire partial CREATE INDEX scan",
+      "blocks": "INSERT/UPDATE on certificate_requests for caId/profileId/applicationId (create-certificate-request, attach-certificate) and on certificates for caId (revoke-certificate)",
+      "why": "Each partial index still scans the whole table to evaluate WHERE column IS NOT NULL; with 1M rows on both certificate_requests and certificates the SHARE lock blocks ROW EXCLUSIVE writes for seconds per index, four times in sequence."
+    },
+    {
+      "statement": "await knex.schema.alterTable(idx.table, (t) => { t.dropIndex([idx.column], idx.name); });",
+      "lock": "SHARE table lock on the altered table during DROP INDEX",
+      "blocks": "INSERT/UPDATE on certificate_requests or certificates, briefly",
+      "why": "DROP INDEX takes SHARE to make sure no statement is using the index; it is fast (no scan) but still conflicts with ROW EXCLUSIVE writes while it runs."
+    },
+    {
+      "statement": "await knex.schema.alterTable(TableName.CertificateRequests, (t) => { t.dropIndex(CERTIFICATE_ID_INDEX.columns, CERTIFICATE_ID_INDEX.name); });",
+      "lock": "SHARE table lock on certificate_requests during DROP INDEX",
+      "blocks": "INSERT/UPDATE on certificate_requests — create-certificate-request and attach-certificate, briefly",
+      "why": "Same as above: DROP INDEX conflicts with ROW EXCLUSIVE writes for the short duration of the drop."
+    }
+  ],
+  "breaksRunningApp": [
+    {
+      "writer": "create-certificate-request",
+      "reason": "INSERT into certificate_requests takes ROW EXCLUSIVE, which conflicts with the SHARE lock held while certificate_requests_certificate_id_created_at_idx and the three partial certificate_requests indexes are built on 1M rows; the insert blocks for seconds and can time out/fail. After migration it also gains index-maintenance overhead on every insert."
+    },
+    {
+      "writer": "attach-certificate",
+      "reason": "UPDATE on certificate_requests takes ROW EXCLUSIVE, blocked by the same SHARE locks during the certificate_requests builds; it may time out/fail mid-migration. After migration, updating certificateId forces maintenance of the new composite index and defeats HOT updates, making the statement slower."
+    },
+    {
+      "writer": "revoke-certificate",
+      "reason": "UPDATE on certificates takes ROW EXCLUSIVE, blocked by the SHARE lock while certificates_caid_idx is built on the 1M-row certificates table; it can time out/fail during the migration."
+    }
+  ],
+  "approach": "Do not run this migration as written against a live database. Replace each knex.schema index/drop with CREATE INDEX CONCURRENTLY / DROP INDEX CONCURRENTLY executed outside a transaction (CONCURRENTLY cannot run inside a transaction block, so knex.schema transaction wrapping must be avoided), one index at a time. CONCURRENTLY only takes short SHARE UPDATE EXCLUSIVE locks at the start and end, which do not block INSERT/UPDATE/DELETE, so create-certificate-request, attach-certificate, and revoke-certificate keep working while the 1M-row tables are scanned; monitor progress in pg_stat_progress_create_index and only proceed when lock waits stay low. Optionally drop unused partial indexes to reduce write overhead after the migration."
+}

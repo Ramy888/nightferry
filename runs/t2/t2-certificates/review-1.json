@@ -1,0 +1,32 @@
+{
+  "unit": "t2-certificates",
+  "round": 1,
+  "sha": "db73a5f227eba0deb204807d1a547f83765cf5de",
+  "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+  "verdict": "pass",
+  "sentBack": false,
+  "findings": [
+    {
+      "file": "target/certificates/migrations/20251021112356_add-certificate-auto-renewal.ts",
+      "quote": "Every step can be repeated, so a migration that was interrupted starts again from the top.",
+      "problem": "Migration designed idempotently - backfill can resume after interruption via re-run"
+    }
+  ],
+  "dropped": [
+    {
+      "file": "target/certificates/src/certificate-profile-types.ts",
+      "quote": "autoRenewDays?: number;",
+      "problem": "Type was updated to renewBeforeDays?: number - no old-shape code remaining"
+    },
+    {
+      "file": "test/target/certificates-dal.test.ts",
+      "quote": "expect(created).toMatchObject({ autoRenew: true, autoRenewDays: 21 });",
+      "problem": "Test was updated to renewBeforeDays - no weakened test keeping old column name"
+    },
+    {
+      "file": "target/certificates/README.md",
+      "quote": "The types, schemas, DALs and service code use `renewBeforeDays` where the first commit has `autoRenewDays`, and the certificate row type has the six renewal columns, as at the second commit.`",
+      "problem": "Comment accurately reflects the code state - no lying name or comment"
+    }
+  ]
+}

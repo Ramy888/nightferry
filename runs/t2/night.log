@@ -1,0 +1,45 @@
+2026-12-19T19:56:38Z  Supervisor  night begins: 1 on the list, merging is off
+2026-12-19T19:56:38Z  Supervisor  t2-certificates: on tonight's list: migration 20251021112356_add-certificate-auto-renewal of target certificates
+2026-12-19T19:56:38Z  Supervisor  check Node: 26.9.0
+2026-12-19T19:56:38Z  Supervisor  check Postgres: version 15.18 (Homebrew)
+2026-12-19T19:56:38Z  Supervisor  check tirion: tirion 0.5.0.983+a793bae22837
+2026-12-19T19:56:38Z  Supervisor  check gh: gh version 2.90.0 (2026-04-16)
+2026-12-19T19:56:39Z  Supervisor  check gh login: accepted by GitHub
+2026-12-19T19:56:39Z  Supervisor  check model key: set
+2026-12-19T19:56:40Z  Supervisor  check quality gate: Ramy888_nightferry is readable
+2026-12-19T19:56:42Z  Supervisor  check Tirion's provider: answered in 3 s
+2026-12-19T19:56:42Z  Supervisor  Scout, Rewriter, Skeptic, Reporter think with a language model: nvidia/nemotron-3-ultra-550b-a55b, then nvidia/nemotron-3.5-super-vl-120b-a12b, then nvidia/nemotron-3.5-lightning-30b-a3b
+2026-12-19T19:56:42Z  Supervisor  Rehearser, Gatekeeper run code only; no model has a say in what they measure or decide
+2026-12-19T19:56:43Z  Scout       t2-certificates: attempt 1 handed to the agent (run durable_run_5ac70eb0-6ef5-4fe9-b54e-820f2404c54e)
+2026-12-19T19:56:43Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-19T19:58:33Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-19T19:58:43Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-19T19:59:01Z  Scout       t2-certificates: done: plan by nvidia/nemotron-3.5-super-vl-120b-a12b: 4 risks, 2 writers it breaks; Deploy app code that uses renewBeforeDays before running the migration (expand/contract), so writers do not fail after up. Run the rename and nullable column adds first - they are fast catalog changes. For the certificates table, create the three indexes with CREATE INDEX CONCURRENTLY and add the fo…
+2026-12-19T19:59:01Z  Scout       t2-certificates: handed to Rehearser
+2026-12-19T19:59:01Z  Rehearser   t2-certificates: attempt 1 handed to the agent (run durable_run_0577a50d-6e70-4619-8ba6-aba2bdfd155a)
+2026-12-19T19:59:21Z  Rehearser   t2-certificates: done: original hurts, median longest blocked write 940 ms, bound 250 ms: create-api-config failed 6 times with 42703 (undefined column) while the migration ran; update-api-config failed 6 times with 42703 (undefined column) while the migration ran; create-api-config failed 1391 times with 42703 (undefined column) after the migration; and 4 more
+2026-12-19T19:59:21Z  Rehearser   t2-certificates: handed to Rewriter
+2026-12-19T19:59:21Z  Rewriter    t2-certificates: attempt 1 handed to the agent (run durable_run_192df6ea-07d3-4c5a-ab92-87f059d0c80c)
+2026-12-19T19:59:21Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-19T20:01:27Z  Rewriter    t2-certificates: round 1, handed to Tirion: Rewrite target/certificates/migrations/20251021112356_add-certificate-auto-renewal.ts using expand/contract: never rename or drop pki_api_enrollment_configs.autoRenewDays; instead add renewBeforeDays and keep both columns in step with a row-level trigger. On certificates, add nullable columns only, …
+2026-12-19T20:08:11Z  Rewriter    t2-certificates: done: round 1 is commit db73a5f2
+2026-12-19T20:08:11Z  Rewriter    t2-certificates: handed to Rehearser
+2026-12-19T20:08:11Z  Rehearser   t2-certificates: attempt 1 handed to the agent (run durable_run_0e6c1cba-a409-4853-bda4-1bac9476c219)
+2026-12-19T20:09:44Z  Rehearser   t2-certificates: done: round 1 is safe, median longest blocked write 13 ms, bound 250 ms
+2026-12-19T20:09:44Z  Rehearser   t2-certificates: handed to Skeptic
+2026-12-19T20:09:45Z  Skeptic     t2-certificates: attempt 1 handed to the agent (run durable_run_ee1e9d0e-a265-45e8-9902-a391522b0218)
+2026-12-19T20:09:45Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-19T20:19:46Z  Models      falling back from nvidia/nemotron-3.5-super-vl-120b-a12b to nvidia/nemotron-3.5-lightning-30b-a3b (no answer)
+2026-12-19T20:23:34Z  Skeptic     t2-certificates: done: reviewed by nvidia/nemotron-3.5-lightning-30b-a3b: 1 findings kept for the report, 3 dropped because the quote is not in the file
+2026-12-19T20:23:34Z  Skeptic     t2-certificates: handed to Gatekeeper
+2026-12-19T20:23:34Z  Gatekeeper  t2-certificates: attempt 1 handed to the agent (run durable_run_3d59e6bf-1859-440c-ae9f-c96ca5366de3)
+2026-12-19T20:23:40Z  Gatekeeper  t2-certificates: pull request #16 is at db73a5f2, waiting for the quality gate
+2026-12-19T20:27:50Z  Gatekeeper  t2-certificates: done: pull request #16 passed the quality gate at db73a5f2
+2026-12-19T20:27:50Z  Gatekeeper  t2-certificates: handed to Gatekeeper
+2026-12-19T20:27:51Z  Gatekeeper  t2-certificates: waiting at merge: merging is off tonight; pull request #16 passed
+2026-12-19T20:27:51Z  Supervisor  night over: 0 done, 1 waiting, 0 parked
+2026-12-19T20:27:51Z  Reporter    the Morning Report is runs/t2/report.md
+2026-12-19T20:27:51Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-19T20:28:14Z  Reporter    the summary is refused: the number 20251121000000 is not in the report
+2026-12-19T20:28:14Z  Models      falling back from nvidia/nemotron-3-ultra-550b-a55b to nvidia/nemotron-3.5-super-vl-120b-a12b (HTTP 400: Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked)
+2026-12-19T20:28:30Z  Reporter    the summary is accepted

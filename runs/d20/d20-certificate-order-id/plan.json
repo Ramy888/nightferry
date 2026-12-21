@@ -1,0 +1,49 @@
+{
+  "unit": "d20-certificate-order-id",
+  "round": 1,
+  "sha": "07cd1445574dc2801fd2b6044ad0aed12f2a70ec",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "risks": [
+    {
+      "statement": "await knex.schema.alterTable(TableName.Certificate, (t) => {\n    t.uuid(\"orderId\").nullable();\n  });",
+      "lock": "ACCESS EXCLUSIVE on certificates, metadata-only (nullable, no default, no rewrite), held briefly",
+      "blocks": "issue-certificate inserts and revoke-certificate updates only while the alter runs; short on a 1M-row table but still exclusive",
+      "why": "Adding a nullable column with no default is a catalog change, but ALTER TABLE still takes ACCESS EXCLUSIVE, which conflicts with ROW EXCLUSIVE inserts/updates and ACCESS SHARE reads."
+    },
+    {
+      "statement": "await knex.raw(`ALTER TABLE \"${TableName.Certificate}\" ALTER COLUMN \"orderId\" SET DEFAULT gen_random_uuid()`);",
+      "lock": "ACCESS EXCLUSIVE on certificates, held briefly",
+      "blocks": "issue-certificate inserts and revoke-certificate updates while the default is set",
+      "why": "SET DEFAULT is metadata-only but still requires ACCESS EXCLUSIVE on the table, briefly blocking all reads and writes on certificates."
+    },
+    {
+      "statement": "await knex.raw(`\n    WITH RECURSIVE ranked AS (\n      SELECT id, \"renewedFromCertificateId\",\n             ROW_NUMBER() OVER (PARTITION BY \"renewedFromCertificateId\" ORDER BY \"createdAt\", id) AS sibling_rank\n      FROM \"${TableName.Certificate}\"\n    ),\n    chain AS (\n      SELECT c.id, COALESCE(c.\"orderId\", gen_random_uuid()) AS \"orderId\"\n      FROM \"${TableName.Certificate}\" c\n      INNER JOIN ranked r ON r.id = c.id\n      WHERE c.\"renewedFromCertificateId\" IS NULL OR r.sibling_rank > 1\n      UNION ALL\n      SELECT c.id, chain.\"orderId\"\n      FROM \"${TableName.Certificate}\" c\n      INNER JOIN ranked r ON r.id = c.id\n      INNER JOIN chain ON c.\"renewedFromCertificateId\" = chain.id\n      WHERE r.sibling_rank = 1\n    )\n    UPDATE \"${TableName.Certificate}\" AS target\n    SET \"orderId\" = chain.\"orderId\"\n    FROM chain\n    WHERE target.id = chain.id\n      AND target.\"orderId\" IS DISTINCT FROM chain.\"orderId\"\n  `);",
+      "lock": "ROW EXCLUSIVE on certificates plus exclusive row locks on essentially all 1M rows, held for the whole duration of this single recursive UPDATE statement",
+      "blocks": "revoke-certificate updates block whenever they target a row already locked by the backfill (likely, since the CTE touches every row); issue-certificate inserts are not table-lock blocked by ROW EXCLUSIVE but contend on the heavy WAL/index I/O and see latency spikes",
+      "why": "The UPDATE recomputes orderId for the full certificate table through a recursive CTE and writes every row, holding exclusive row locks until the statement ends and generating large WAL and bloat."
+    },
+    {
+      "statement": "await knex.raw(`UPDATE \"${TableName.Certificate}\" SET \"orderId\" = gen_random_uuid() WHERE \"orderId\" IS NULL`);",
+      "lock": "ROW EXCLUSIVE on certificates plus exclusive row locks on any remaining NULL rows, held for the statement duration",
+      "blocks": "revoke-certificate updates to rows still being backfilled; minor contention for issue-certificate inserts via WAL/index I/O",
+      "why": "A second row-by-row backfill sweep takes exclusive locks on rows it modifies and adds more WAL/bloat after the recursive update."
+    },
+    {
+      "statement": "await knex.raw(`ALTER TABLE \"${TableName.Certificate}\" ALTER COLUMN \"orderId\" SET NOT NULL`);",
+      "lock": "ACCESS EXCLUSIVE on certificates, held for a full table scan validating that no NULLs remain",
+      "blocks": "issue-certificate inserts and revoke-certificate updates (and all reads) for the entire scan duration on the 1M-row table",
+      "why": "SET NOT NULL requires ACCESS EXCLUSIVE, conflicting with ROW EXCLUSIVE inserts/updates and ACCESS SHARE reads; the validation scan makes the block last far longer than a metadata-only change."
+    }
+  ],
+  "breaksRunningApp": [
+    {
+      "writer": "issue-certificate",
+      "reason": "INSERT into certificates is blocked during the ACCESS EXCLUSIVE locks of ALTER COLUMN SET DEFAULT and especially ALTER COLUMN SET NOT NULL (full-table validation on 1M rows), and competes with the migration's heavy WAL/index I/O during the full-table UPDATE backfills."
+    },
+    {
+      "writer": "revoke-certificate",
+      "reason": "UPDATE certificates ... WHERE id = $4 takes exclusive row locks and blocks whenever it hits a row already locked by the migration's full-table recursive UPDATE/backfill, and is blocked outright by the ACCESS EXCLUSIVE lock of ALTER COLUMN SET NOT NULL."
+    }
+  ],
+  "approach": "Do not run the full backfill and SET NOT NULL in one online migration on a 1M-row table while the app writes. Add the nullable column with its default in one short exclusive step, then backfill orderId in small batched chunks (bounded id ranges with LIMIT) so row locks are held briefly and revokes/inserts are not blocked for minutes; only after confirming no NULLs remain, add NOT NULL (preferably in a maintenance window or via an online schema-change tool). Keep transactions short, monitor lock waits and replication lag, and ensure pgcrypto is available for gen_random_uuid()."
+}

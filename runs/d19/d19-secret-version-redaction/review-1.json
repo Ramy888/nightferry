@@ -1,0 +1,42 @@
+{
+  "unit": "d19-secret-version-redaction",
+  "round": 1,
+  "sha": "add212289b6f5035abb56261e9f3c52d90895f1b",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "verdict": "send_back",
+  "sentBack": true,
+  "findings": [
+    {
+      "file": "target/secret-version-redaction/migrations/20260205204147_redact-secret-version-values.ts",
+      "quote": "export const config = { transaction: false };",
+      "problem": "A migration that adds a NOT NULL column with a constant default, builds an index CONCURRENTLY, adds foreign keys NOT VALID, and validates them must never run inside a transaction, yet nothing in this file or its registration prevents a caller from wrapping `up` in one. Knex honors per-migration `config.transaction`, but the file does not assert it, so a future change to the migration registry could re-enable transactions and silently break CONCURRENTLY statements and the lock-timeout retry design.",
+      "change": "Add a runtime guard at the start of `up` and `down` that rejects the call unless `knex.client.config` (or an explicit exported flag) confirms transactions are disabled, or document in the migration registry that this migration must be registered with `transaction: false` and enforce it there."
+    },
+    {
+      "file": "target/secret-version-redaction/migrations/20260205204147_redact-secret-version-values.ts",
+      "quote": "await client.query(`ALTER TABLE ${VERSIONS} VALIDATE CONSTRAINT \"${name}\"`);",
+      "problem": "The comment in `waitPatiently` and the README say validating a key \"lets writes through,\" but `VALIDATE CONSTRAINT` takes a SHARE ROW EXCLUSIVE lock on the table, which conflicts with the ROW EXCLUSIVE locks of concurrent inserts, updates, and deletes, so a long validation can block the very writes the retry loop was designed to protect. The 60 s weak lock timeout only makes it fail fast; it does not let writes through.",
+      "change": "Correct the comment and README so they do not claim that constraint validation lets writes through, and keep the short lock timeout with retries so a blocked validation fails quickly and can be retried instead of queuing behind writes."
+    }
+  ],
+  "dropped": [
+    {
+      "file": "target/secret-version-redaction/migrations/20260205204147_redact-secret-version-values.ts",
+      "quote": "const FOREIGN_KEYS = [\n  { name: \"secret_versions_v2_parentversionid_foreign\", column: \"parentVersionId\", parent: TableName.SecretVersionV2 },\n  { name: \"secret_versions_v2_redactedbyuserid_foreign\", column: \"redactedByUserId\", parent: TableName.Users },\n];",
+      "problem": "The self-referential foreign key `parentVersionId` references `secret_versions_v2(id)`, but `down` drops the `parentVersionId` column after dropping constraints; if a previous `up` run added the column without the constraint (or the constraint was dropped manually), `down` still succeeds, yet if the constraint still exists while the column is dropped the statement errors out of order. More importantly, `down` drops constraints before the index, which is correct, but nothing guards against dropping a column that a still-existing constraint depends on if `hasConstraint` misreports because `conrelid = $1::regclass` receives the quoted identifier `\"secret_versions_v2\"` and may fail to resolve the relation.",
+      "change": "Make `hasConstraint` resolve the regclass without embedding double quotes (pass `TableName.SecretVersionV2` unquoted), and in `down` drop each constraint with `IF EXISTS` semantics (check then drop, or catch the missing-object error) so a partially applied migration can still be rolled back."
+    },
+    {
+      "file": "target/secret-version-redaction/migrations/20260205204147_redact-secret-version-values.ts",
+      "quote": "await client.query(`RESET lock_timeout`).catch(() => undefined);",
+      "problem": "If the connection is lost, `RESET lock_timeout` fails and is swallowed, but the connection is returned to the pool with `lock_timeout` still set to 100 ms or 60 s; the next borrower of that pooled connection inherits an unexpected session-level lock timeout and can fail spuriously.",
+      "change": "Always reset `lock_timeout` on release without swallowing the error into the pool, or discard the connection instead of returning it when the reset fails."
+    },
+    {
+      "file": "target/secret-version-redaction/migrations/20260205204147_redact-secret-version-values.ts",
+      "quote": "for (const { name } of COLUMNS.toReversed()) {\n      if (await knex.schema.hasColumn(TableName.SecretVersionV2, name)) {\n        await alterVersions(client, `DROP COLUMN \"${name}\"`);\n      }\n    }",
+      "problem": "`down` drops `redactedByUserId` and `parentVersionId` without first dropping the foreign keys that reference them if those constraints were somehow re-added or still present, and it drops the index before the columns; while the current order is constraints then index then columns, dropping a column that a constraint still depends on (because `hasConstraint` reported false due to the quoted regclass) produces an ambiguous failure mid-rollback.",
+      "change": "In `down`, drop each foreign key unconditionally if the column exists (using `DROP CONSTRAINT IF EXISTS` after confirming the column), then drop the index, then drop the columns, so rollback cannot be blocked by a constraint that `up` left behind."
+    }
+  ]
+}

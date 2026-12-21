@@ -1,0 +1,22 @@
+{
+  "unit": "d19-secret-version-actor",
+  "round": 1,
+  "sha": "ddba7816befd20fa20dbb7e48547037112b10efd",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "risks": [
+    {
+      "statement": "await knex.schema.alterTable(TableName.SecretVersionV2, (t) => { if (!hasSecretVersionV2UserActorId) { t.uuid(\"userActorId\"); t.foreign(\"userActorId\").references(\"id\").inTable(TableName.Users); } if (!hasSecretVersionV2IdentityActorId) { t.uuid(\"identityActorId\"); t.foreign(\"identityActorId\").references(\"id\").inTable(TableName.Identity); } if (!hasSecretVersionV2ActorType) { t.string(\"actorType\"); } });",
+      "lock": "ACCESS EXCLUSIVE on secret_versions_v2 (held for the whole transaction); ROW SHARE on users and identity (briefly, for FK validation)",
+      "blocks": "All writes to secret_versions_v2 — the app's create-secret-version and update-secret-version INSERTs — queue behind the ALTER TABLE and can fail if they exceed statement_lock_timeout / idle_in_transaction_session_timeout; readers are not blocked.",
+      "why": "Knex wraps schema changes in a transaction. ALTER TABLE ... ADD COLUMN plus ADD CONSTRAINT FOREIGN KEY takes ACCESS EXCLUSIVE on the altered table, which conflicts with ROW EXCLUSIVE locks needed by INSERT/UPDATE/DELETE. secret_versions_v2 has 1,000,000 rows, so even though adding nullable columns is a catalog-only change, the lock is held until commit. FK validation also briefly locks users (20 rows) and identity (20 rows) with ROW SHARE, which only conflicts with ACCESS EXCLUSIVE on those small tables and does not affect the listed writers."
+    },
+    {
+      "statement": "await knex.schema.alterTable(TableName.SecretVersionV2, (t) => { if (hasSecretVersionV2UserActorId) { t.dropColumn(\"userActorId\"); } if (hasSecretVersionV2IdentityActorId) { t.dropColumn(\"identityActorId\"); } if (hasSecretVersionV2ActorType) { t.dropColumn(\"actorType\"); } });",
+      "lock": "ACCESS EXCLUSIVE on secret_versions_v2 (held for the whole transaction)",
+      "blocks": "All writes to secret_versions_v2 — create-secret-version and update-secret-version — are blocked for the duration of the DOWN migration; readers are unaffected.",
+      "why": "DROP COLUMN via ALTER TABLE also takes ACCESS EXCLUSIVE on secret_versions_v2, conflicting with INSERT/UPDATE/DELETE on that 1,000,000-row table until the transaction commits."
+    }
+  ],
+  "breaksRunningApp": [],
+  "approach": "Run the migration on a replica first, then promote, or use a zero-downtime pattern: add the columns without foreign keys first (ACCESS EXCLUSIVE but very fast, no FK validation on the 1M-row table), backfill as needed, add NOT NULL if required, then add the foreign keys in a separate step using NOT VALID followed by VALIDATE CONSTRAINT (which takes only SHARE ROW EXCLUSIVE and does not block writes). This avoids holding ACCESS EXCLUSIVE on secret_versions_v2 while validating FKs against users/identity."
+}

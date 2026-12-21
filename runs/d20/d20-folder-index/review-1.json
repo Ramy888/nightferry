@@ -1,0 +1,30 @@
+{
+  "unit": "d20-folder-index",
+  "round": 1,
+  "sha": "e5358f8ac0e510c88491dc2395567b8ea94fd2e7",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "verdict": "send_back",
+  "sentBack": true,
+  "findings": [
+    {
+      "file": "target/folder-index/migrations/20250319134021_recursive-folder-index.ts",
+      "quote": "// Both statements wait for open transactions without blocking a write, so they may wait longer than a write may.",
+      "problem": "The comment misstates lock behavior: CREATE/DROP INDEX CONCURRENTLY take SHARE locks, which conflict with the ROW EXCLUSIVE locks taken by INSERT/UPDATE/DELETE, so they can block app writes while waiting for or holding the lock. Measuring the longest blocked write does not make a false comment true.",
+      "change": "Reword the comment so it does not claim the statements never block writes; say they wait for open transactions that use the table instead of running inside a transaction."
+    },
+    {
+      "file": "target/folder-index/migrations/20250319134021_recursive-folder-index.ts",
+      "quote": "// The name Knex gave the index in the original migration, so that the schema stays the same.",
+      "problem": "The comment names the wrong migration; it attributes the index name to the recursive-folder-index migration when the schema and name come from the base migration, so the attribution is misleading.",
+      "change": "Change the comment to say the name matches the base migration's index so the schema stays the same."
+    }
+  ],
+  "dropped": [
+    {
+      "file": "target/folder-index/migrations/20250319134021_recursive-folder-index.ts",
+      "quote": "await client.query(\"SET lock_timeout = '30s'\");\n    await work(client);\n    await client.query(\"RESET lock_timeout\");",
+      "problem": "If work throws, RESET lock_timeout is skipped and the connection is released back to the pool still holding lock_timeout = 30s, leaking the setting to the next caller of that pooled connection.",
+      "change": "Move RESET lock_timeout into a finally block around work so it always runs before the connection is released."
+    }
+  ]
+}

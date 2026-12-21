@@ -1,0 +1,30 @@
+{
+  "unit": "n1-certificate-null-usages",
+  "round": 1,
+  "sha": "baeb42e4e8cd3bb965647d8eff70dc907e064923",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "verdict": "send_back",
+  "sentBack": true,
+  "findings": [
+    {
+      "file": "target/certificate-null-usages/contract/20260831165248_drop-null-usages-trigger.ts",
+      "quote": "await stripNullUsages(knex);",
+      "problem": "contract.down cleans every certificate again when rolling back the contract step, rewriting rows and taking locks that the contract step was meant to avoid.",
+      "change": "Have contract.down only re-create the trigger (stripOnWrite) without running stripNullUsages, since rows written while the trigger was absent are the only ones that need cleaning and the trigger is row-level."
+    },
+    {
+      "file": "target/certificate-null-usages/online.ts",
+      "quote": "// SHARE ROW EXCLUSIVE on the table, for a change to the catalog only.",
+      "problem": "The comment misstates the lock level: creating or dropping a trigger takes SHARE ROW EXCLUSIVE, which blocks concurrent INSERT/UPDATE/DELETE on the table, so it is not safe to take while the app serves traffic.",
+      "change": "Correct the comment to say SHARE ROW EXCLUSIVE blocks concurrent writes, and keep the catalog change extremely brief."
+    }
+  ],
+  "dropped": [
+    {
+      "file": "target/certificate-null-usages/migrations/20260831165247_certificates-remove-null-extended-key-usages.ts",
+      "quote": "export async function down(knex: Knex): Promise<void> {\\n  await dropStripOnWrite(knex);\\n}",
+      "problem": "down reverses the migration by dropping the trigger and function, undoing the null-free invariant and leaving old NULL-producing writes possible, which is not what an online migration down should do.",
+      "change": "Make down re-create the trigger and function and re-run the cleanup so the null-free invariant is restored rather than removed."
+    }
+  ]
+}

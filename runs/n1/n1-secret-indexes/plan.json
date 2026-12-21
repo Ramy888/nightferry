@@ -1,0 +1,22 @@
+{
+  "unit": "n1-secret-indexes",
+  "round": 1,
+  "sha": "6d876114c8289512b5fe171bc68c23c3b00879a6",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "risks": [
+    {
+      "statement": "await knex.schema.alterTable(TableName.Secret, (t) => { if (doesFolderIdExist && doesUserIdExist) t.index([\"folderId\", \"userId\"]); });",
+      "lock": "SHARE lock on \"secrets\" (held for the whole index build)",
+      "blocks": "create-secret (INSERT) and update-secret (UPDATE) on \"secrets\"",
+      "why": "The migration builds a plain btree index on ~1,000,000 rows in \"secrets\". A non-CONCURRENTLY CREATE INDEX takes a SHARE lock on the table and holds it until the build finishes, which conflicts with the ROW EXCLUSIVE locks required by INSERT/UPDATE, so all writes to \"secrets\" block for as long as it takes to scan and sort the table (likely seconds to minutes). The table has 1,000,000 rows, so this is not instantaneous."
+    },
+    {
+      "statement": "await knex.schema.alterTable(TableName.Secret, (t) => { if (doesUserIdExist && doesFolderIdExist) t.dropIndex([\"folderId\", \"userId\"]); });",
+      "lock": "exclusive table lock on \"secrets\" for the duration of the drop",
+      "blocks": "create-secret (INSERT) and update-secret (UPDATE) on \"secrets\"",
+      "why": "Dropping the index requires an exclusive lock on \"secrets\"; while it runs the same INSERT/UPDATE writers are blocked, though the drop itself is fast compared with the build."
+    }
+  ],
+  "breaksRunningApp": [],
+  "approach": "Do not run a plain CREATE INDEX on a 1M-row table while the app is writing. Create the index concurrently (CREATE INDEX CONCURRENTLY) or use a tool like pg-ost/gh-ost, and verify the migration runs outside peak traffic. After adding CONCURRENTLY, the up migration takes only a weak lock and does not block create-secret or update-secret; mark any invalid index as valid afterward. The down migration should also drop the index concurrently if possible."
+}

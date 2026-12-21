@@ -1,0 +1,29 @@
+{
+  "unit": "n1-certificate-policy-rename",
+  "round": 2,
+  "sha": "b4bb94e1c9785e1b4fd3b58000ce4e3171ef1cbb",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "verdict": "send_back",
+  "sentBack": false,
+  "findings": [],
+  "dropped": [
+    {
+      "file": "target/certificate-policy-rename/online.ts",
+      "quote": "async function ensureKey(knex: Knex, to: Shape): Promise<void> {\n  const key = keyOf(to.column);\n  if (!(await hasConstraint(knex, key))) {\n    // SHARE ROW EXCLUSIVE on both tables, for a change to the catalog only: NOT VALID reads no row.\n    await briefly(knex, (trx) =>\n      trx.raw(`\n        ALTER TABLE \"${PROFILES}\" ADD CONSTRAINT \"${key}\" FOREIGN KEY (\"${to.column}\")\n        REFERENCES \"${to.table}\" (\"id\") NOT VALID\n      `),\n    );\n  }\n  // SHARE UPDATE EXCLUSIVE lets writes go on while the rows are read. Does nothing to a valid key.\n  await knex.raw(`ALTER TABLE \"${PROFILES}\" VALIDATE CONSTRAINT \"${key}\"`);\n}",
+      "problem": "ensureKey validates the foreign key while the copy batches are still running (expand runs createTable, copyRows, addColumn, copyIds, then ensureKey). Rows copied after validation began, or profiles whose new link was just filled by copyIds, can reference policies that the not-yet-finished copy has not inserted yet, so VALIDATE CONSTRAINT can fail on an interrupted-or-concurrent run and leave the migration broken; the comment claims validation does nothing to a valid key, but the key is not valid until the copy is finished.",
+      "change": "Move ensureKey (and requireColumn) to run after the copies complete, or re-copy/re-check missing links before validating so the key is provably valid when VALIDATE CONSTRAINT runs."
+    },
+    {
+      "file": "target/certificate-policy-rename/test/target/certificate-policy-rename-online.test.ts",
+      "quote": "it(\"finishes a run that was interrupted after the table was created\", async () => {\n    await createTable(db, OLD, NEW);\n    await withClient(url, (client) => write(client, oldWriters, 1));\n\n    await migration.up(db);\n\n    expect(await disagreeing()).toEqual(AGREE);\n    expect(await apart()).toEqual({ tables: 0, links: 0 });\n  });",
+      "problem": "The interruption test writes only through the old release before resuming, so it never exercises the case where the next release wrote rows (or links) while the migration was stopped; a resume must mirror next-release writes made during the interruption back into the old shape, and the test does not cover that.",
+      "change": "Add a resume test in which newWriters writes policies and profiles while the migration is stopped after createTable, then run migration.up and assert both tables and both links still agree."
+    },
+    {
+      "file": "target/certificate-policy-rename/migrations/20260112182952_rename-certificate-template-to-certificate-policy.ts",
+      "quote": "// Takes away only what `up` added. The triggers wrote every change of the next release into the old table and column too, so nothing is lost.\nexport async function down(knex: Knex): Promise<void> {\n  await collapse(knex, NEW);\n}",
+      "problem": "The comment claims nothing is lost on rollback, but collapse drops `pki_certificate_policies` and `certificatePolicyId`; any policy rows or profile links that exist only in the new shape (written by the next release and never mirrored because the mirror triggers were already dropped, or written after down began) are destroyed by down, so data can be lost on rollback.",
+      "change": "Either copy new-only rows back into the old table before dropping in down, or correct the comment to state that rollback discards next-release-only data and requires the running release to have stopped writing the new shape."
+    }
+  ]
+}

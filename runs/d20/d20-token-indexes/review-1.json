@@ -1,0 +1,30 @@
+{
+  "unit": "d20-token-indexes",
+  "round": 1,
+  "sha": "9c36fc3a3bc2f686d597bea587f6d094d9a8885d",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "verdict": "send_back",
+  "sentBack": true,
+  "findings": [
+    {
+      "file": "target/token-indexes/migrations/20250710022434_add-index-for-access-token.ts",
+      "quote": "await client.query(`SET lock_timeout = '${original.lock}'`);",
+      "problem": "`down` issues `DROP INDEX CONCURRENTLY IF EXISTS` while `lock_timeout` is 5 minutes; a concurrent drop that cannot acquire its lock within 5 minutes fails with a lock-timeout error instead of waiting, and because the drop is inside `withTimeouts` with the shortened lock_timeout, a normal brief writer transaction can make `down` fail and leave the index in place even though the migration is meant to be idempotent.",
+      "change": "Do not apply the short `lock_timeout` to the drop statements, or capture and restore each timeout around every individual statement so a drop that waits on a lock is not killed by the 5-minute lock_timeout."
+    }
+  ],
+  "dropped": [
+    {
+      "file": "target/token-indexes/migrations/20250710022434_add-index-for-access-token.ts",
+      "quote": "await client.query(`SET statement_timeout = '${original.statement}'`);\n      await client.query(`SET lock_timeout = '${original.lock}'`);",
+      "problem": "The restore is inside the same `finally` that also releases nothing, but the statement that can fail is `work`; the restore runs after work yet before releaseConnection, so timeouts are restored correctly. However, there is a real flaw: `ensureIndex({ waitMs: MIGRATION_TIMEOUT })` is asked to wait up to 30 minutes for a concurrent build while the session `statement_timeout` is also 30 minutes, so a build that runs close to the limit can be aborted by statement_timeout exactly while ensureIndex is still waiting, leaving an invalid index that the README promises is handled but the timing makes the boundary race; more concretely, nothing in this file guards against statement_timeout firing mid-wait.",
+      "change": "Either make the statement_timeout longer than the wait used by ensureIndex, or have ensureIndex report completion via a query that is not subject to the same statement_timeout, so a build near the limit is not cancelled while ensureIndex is still waiting for it."
+    },
+    {
+      "file": "target/token-indexes/migrations/20250710022434_add-index-for-access-token.ts",
+      "quote": "const result = await knex.raw(\"SHOW statement_timeout\");\n  const originalTimeout = result.rows[0].statement_timeout;",
+      "problem": "This quoted text no longer exists in the file after the rewrite; the file no longer calls `knex.raw(\"SHOW statement_timeout\")`.",
+      "change": "No change needed — this line was removed by the rewrite; listed only to confirm it is absent."
+    }
+  ]
+}

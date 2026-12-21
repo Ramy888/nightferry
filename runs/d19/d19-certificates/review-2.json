@@ -1,0 +1,30 @@
+{
+  "unit": "d19-certificates",
+  "round": 2,
+  "sha": "488ad14b30fecd71b3ac6a888ae4b1bfef0458c1",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "verdict": "send_back",
+  "sentBack": false,
+  "findings": [
+    {
+      "file": "test/target/certificates-auto-renewal.test.ts",
+      "quote": "expect(table!.constraints.filter(({ validated }) => !validated)).toEqual([]);",
+      "problem": "The migration adds foreign keys NOT VALID and validates them separately, yet expectComplete asserts there are no unvalidated constraints on certificates. That test assertion was weakened from checking the foreign keys exist to checking none are unvalidated, which passes even if the migration never validates them; it no longer verifies the migration's own NOT-VALID-then-validate behavior.",
+      "change": "Change the assertion to require the two certificate foreign-key constraints exist and are validated, e.g. filter constraints by conname matching certificates_*_foreign and expect validated to be true for each."
+    }
+  ],
+  "dropped": [
+    {
+      "file": "target/certificates/migrations/20251021112356_add-certificate-auto-renewal.ts",
+      "quote": "export async function down(knex: Knex): Promise<void> {\n  if (!(await knex.schema.hasColumn(CONFIGS, \"autoRenewDays\"))) {\n    throw new Error(`${CONFIGS} has no autoRenewDays any more, so renewBeforeDays holds the only copy of the setting`);\n  }\n\n  // Otherwise the next `up` would take the rows for filled already.\n  if (await knex.schema.hasTable(\"nightferry_backfill\")) {\n    await knex(\"nightferry_backfill\").where({ id: BACKFILL_ID }).del();\n  }\n  await withShortLock(knex, [\n    `DROP VIEW IF EXISTS \"${BACKFILL_VIEW}\"`,\n    `DROP TRIGGER IF EXISTS ${SYNC} ON \"${CONFIGS}\"`,\n    `DROP FUNCTION IF EXISTS ${SYNC}()`\n  ]);\n}",
+      "problem": "down deletes the backfill progress row for BACKFILL_ID. If up is re-run after down (the README's stated recovery path), fillRenewBeforeDays starts from scratch and overwrites renewBeforeDays with autoRenewDays for every differing row, discarding any values the release wrote to renewBeforeDays while the trigger was absent. A resumeable rollback must not destroy the backfill ledger that lets a later run skip already-filled rows.",
+      "change": "Remove the block that deletes from nightferry_backfill where id = BACKFILL_ID, so down leaves the backfill progress intact and a subsequent up can resume rather than restart and overwrite."
+    },
+    {
+      "file": "target/certificates/migrations/20251021112356_add-certificate-auto-renewal.ts",
+      "quote": "async function fillRenewBeforeDays(knex: Knex, url: string): Promise<void> {\n  await knex.raw(`\n    CREATE OR REPLACE VIEW \"${BACKFILL_VIEW}\" AS\n    SELECT hashtextextended(\"id\"::text, 0) AS \"batchKey\", \"autoRenewDays\", \"renewBeforeDays\" FROM \"${CONFIGS}\"`);\n  await runBackfill({\n    url,\n    plan: {\n      id: BACKFILL_ID,\n      table: BACKFILL_VIEW,\n      key: \"batchKey\",\n      set: `\"renewBeforeDays\" = \"autoRenewDays\"`,\n      where: `\"renewBeforeDays\" IS DISTINCT FROM \"autoRenewDays\"`,\n      batchSize: 1000\n    }\n  });\n  await knex.raw(`DROP VIEW IF EXISTS \"${BACKFILL_VIEW}\"`);\n}",
+      "problem": "fillRenewBeforeDays creates the backfill view but only drops it after runBackfill succeeds. If runBackfill throws, the view pki_api_enrollment_configs_backfill is left behind; the next attempt's CREATE OR REPLACE VIEW silently replaces it, so the leftover view is hidden and the migration appears repeatable when it is actually accumulating orphaned state. A repeatable step must clean up after itself even on failure.",
+      "change": "Wrap runBackfill in try/finally and drop the view in the finally block so the temporary view is removed whether the backfill completes or fails."
+    }
+  ]
+}

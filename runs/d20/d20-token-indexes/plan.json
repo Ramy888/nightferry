@@ -1,0 +1,47 @@
+{
+  "unit": "d20-token-indexes",
+  "round": 1,
+  "sha": "07cd1445574dc2801fd2b6044ad0aed12f2a70ec",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "risks": [
+    {
+      "statement": "await knex.raw(`\n          CREATE INDEX IF NOT EXISTS idx_iat_identity_id \n          ON ${TableName.IdentityAccessToken} (\"identityId\")\n        `);",
+      "lock": "SHARE lock on identity_access_tokens held for the full index build",
+      "blocks": "Other SHARE-conflicting schema operations (ALTER TABLE, DROP INDEX, concurrent CREATE INDEX). Does not block the app's INSERT/UPDATE/DELETE because they take ROW EXCLUSIVE, which is compatible with SHARE.",
+      "why": "Non-concurrent CREATE INDEX scans and sorts the 1,000,000-row identity_access_tokens table while holding SHARE; the lock persists until the statement commits, so on a large table it is held for the entire build time."
+    },
+    {
+      "statement": "await knex.raw(`\n          CREATE INDEX IF NOT EXISTS idx_iat_ua_client_secret_id \n          ON ${TableName.IdentityAccessToken} (\"identityUAClientSecretId\")\n        `);",
+      "lock": "SHARE lock on identity_access_tokens held for the full index build",
+      "blocks": "Other SHARE-conflicting schema operations (ALTER TABLE, DROP INDEX, concurrent CREATE INDEX). Does not block the app's INSERT/UPDATE/DELETE because they take ROW EXCLUSIVE, which is compatible with SHARE.",
+      "why": "Second non-concurrent CREATE INDEX on the same 1,000,000-row table holds SHARE for the full build time, running sequentially after the first index and extending the schema-change exclusion window."
+    },
+    {
+      "statement": "await knex.raw(`\n          DROP INDEX IF EXISTS idx_iat_identity_id\n        `);",
+      "lock": "SHARE ROW EXCLUSIVE lock on identity_access_tokens",
+      "blocks": "App writers login, renew-token, revoke-token because their INSERT/UPDATE statements take ROW EXCLUSIVE, which conflicts with SHARE ROW EXCLUSIVE.",
+      "why": "Non-concurrent DROP INDEX takes SHARE ROW EXCLUSIVE on the table; on a 1,000,000-row table the drop can take long enough that queued app writes hit their own lock or statement timeouts and fail."
+    },
+    {
+      "statement": "await knex.raw(`\n          DROP INDEX IF EXISTS idx_iat_ua_client_secret_id\n        `);",
+      "lock": "SHARE ROW EXCLUSIVE lock on identity_access_tokens",
+      "blocks": "App writers login, renew-token, revoke-token because their INSERT/UPDATE statements take ROW EXCLUSIVE, which conflicts with SHARE ROW EXCLUSIVE.",
+      "why": "Second non-concurrent DROP INDEX holds SHARE ROW EXCLUSIVE, again blocking the app's writers for the duration of the drop."
+    }
+  ],
+  "breaksRunningApp": [
+    {
+      "writer": "login",
+      "reason": "During DOWN migration, DROP INDEX takes SHARE ROW EXCLUSIVE on identity_access_tokens, conflicting with login's INSERT (ROW EXCLUSIVE). If the drop on 1,000,000 rows outlasts login's lock/statement timeout, login fails. After UP migration completes, login only pays index-maintenance overhead and does not fail."
+    },
+    {
+      "writer": "renew-token",
+      "reason": "During DOWN migration, DROP INDEX takes SHARE ROW EXCLUSIVE on identity_access_tokens, conflicting with renew-token's UPDATE (ROW EXCLUSIVE). If the drop outlasts renew-token's lock/statement timeout, renew-token fails. After UP migration completes, renew-token only pays index-maintenance overhead and does not fail."
+    },
+    {
+      "writer": "revoke-token",
+      "reason": "During DOWN migration, DROP INDEX takes SHARE ROW EXCLUSIVE on identity_access_tokens, conflicting with revoke-token's UPDATE (ROW EXCLUSIVE). If the drop outlasts revoke-token's lock/statement timeout, revoke-token fails. After UP migration completes, revoke-token only pays index-maintenance overhead and does not fail."
+    }
+  ],
+  "approach": "Use CREATE INDEX CONCURRENTLY and DROP INDEX CONCURRENTLY (or schedule drops off-peak) so long-running SHARE/SHARE ROW EXCLUSIVE locks are not held on the 1,000,000-row table while the app writes. Keep the statement_timeout change session-scoped and ensure app writers have adequate lock timeouts so queued writes do not error during schema maintenance."
+}

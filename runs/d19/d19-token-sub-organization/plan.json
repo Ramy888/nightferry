@@ -1,0 +1,22 @@
+{
+  "unit": "d19-token-sub-organization",
+  "round": 1,
+  "sha": "ddba7816befd20fa20dbb7e48547037112b10efd",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "risks": [
+    {
+      "statement": "await knex.schema.alterTable(TableName.IdentityAccessToken, (t) => { t.uuid(\"subOrganizationId\").nullable(); t.foreign(\"subOrganizationId\").references(\"id\").inTable(TableName.Organization).onDelete(\"CASCADE\"); });",
+      "lock": "SHARE ROW EXCLUSIVE on \"identity_access_tokens\" (and SHARE on \"organizations\")",
+      "blocks": "INSERT/UPDATE/DELETE on \"identity_access_tokens\" (login, renew-token, revoke-token)",
+      "why": "ADD COLUMN plus ADD FOREIGN KEY require SHARE ROW EXCLUSIVE, which conflicts with ROW EXCLUSIVE taken by the app's constant inserts and updates. On a 1,000,000-row table the foreign-key validation also scans existing rows (all NULL, so quick, but still holds the lock for the duration of the statement), so writers queue behind the migration and may hit lock timeouts."
+    },
+    {
+      "statement": "await knex.schema.alterTable(TableName.IdentityAccessToken, (t) => { t.dropColumn(\"subOrganizationId\"); });",
+      "lock": "ACCESS EXCLUSIVE on \"identity_access_tokens\"",
+      "blocks": "ALL access to \"identity_access_tokens\", including SELECT and the app's INSERT/UPDATE/DELETE (login, renew-token, revoke-token)",
+      "why": "DROP COLUMN takes ACCESS EXCLUSIVE, the strongest lock; it conflicts with every other lock mode. With the app writing continuously, the down migration cannot proceed until current transactions finish, and no new app statement can run until the column drop completes."
+    }
+  ],
+  "breaksRunningApp": [],
+  "approach": "Run the up migration on a replica first, then on the primary during low traffic. Because ADD COLUMN (nullable, no default) is metadata-only and fast, add just the column first in its own migration and let the app deploy. In a later migration, add the foreign key with NOT VALID (SHARE ROW EXCLUSIVE, brief), then run VALIDATE CONSTRAINT concurrently if needed. Avoid running the down migration while the app is live; schedule it for a maintenance window or run it after stopping writers, since DROP COLUMN takes ACCESS EXCLUSIVE and blocks all access to the 1,000,000-row token table."
+}

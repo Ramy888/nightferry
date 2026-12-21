@@ -1,0 +1,29 @@
+{
+  "unit": "n1-user-email-case",
+  "round": 1,
+  "sha": "ac3bc11a74cd4709f4b79180744b6acef59002ba",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "verdict": "send_back",
+  "sentBack": true,
+  "findings": [
+    {
+      "file": "target/user-email-case/migrations/20250430174352_email-case-change.ts",
+      "quote": "export const CREATE_INDEX_SQL = `CREATE INDEX CONCURRENTLY ${INDEX} ON ${TABLE} (lower((username)::text))`;",
+      "problem": "The comment says the expression is written as Postgres prints it back so ensureIndex adopts the index, but the test expects the definition without a cast (`lower(username)`), while the SQL text casts `username` to text; if the existing index lacks the cast the definitions differ and the migration wrongly rejects an index it should adopt, and the schema comparison can fail.",
+      "change": "Make CREATE_INDEX_SQL match the printed definition exactly (drop the `::text` cast) or make ensureIndex compare expressions semantically rather than by text."
+    },
+    {
+      "file": "target/user-email-case/migrations/20250430174352_email-case-change.ts",
+      "quote": "async function buildIndex(knex: Knex): Promise<void> {",
+      "problem": "buildIndex acquires a raw pg Client via knex.client.acquireConnection, builds the index CONCURRENTLY through ensureIndex on that client, then releases it; if ensureIndex polls in a loop it holds that pool connection for the entire index build, starving the pool, and nothing in the shown code protects the build from being abandoned when up is interrupted, leaving an invalid index and a leaked connection.",
+      "change": "Run the CONCURRENTLY index build on a short-lived dedicated connection and ensure ensureIndex releases/adopts it cleanly instead of holding a pooled Knex connection for the whole build."
+    },
+    {
+      "file": "test/target/user-email-case-online.test.ts",
+      "quote": "expect(await index()).toEqual(built);",
+      "problem": "The online tests assert the finished index equals `built`, whose definition omits the `::text` cast, while the migration's CREATE_INDEX_SQL includes it; a completed migration would leave a definition that does not match this expectation, so the test's post-migration assertions can fail against the migration's own output.",
+      "change": "Update the expected `built` definition to `CREATE INDEX users_lower_username_idx ON public.users USING btree (lower((username)::text))` to match what the migration actually creates."
+    }
+  ],
+  "dropped": []
+}

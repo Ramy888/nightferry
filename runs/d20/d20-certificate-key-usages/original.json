@@ -1,0 +1,1593 @@
+{
+  "unit": "d20-certificate-key-usages",
+  "round": 1,
+  "sha": "07cd1445574dc2801fd2b6044ad0aed12f2a70ec",
+  "judged": {
+    "target": "certificate-key-usages",
+    "sha": "07cd1445574dc2801fd2b6044ad0aed12f2a70ec",
+    "rows": 1000000,
+    "verdict": "hurts",
+    "reasons": [
+      "issue-certificate failed 3 times with 40P01 (deadlock detected) while the migration ran",
+      "create-template was blocked for 30355 ms (median of 3 runs), over the bound of 250 ms; writes waited on certificates (AccessExclusiveLock), certificate_templates (AccessExclusiveLock)"
+    ],
+    "blockedMs": 30354.909041000006,
+    "boundMs": 250,
+    "runs": [
+      {
+        "durationMs": 32236.256833,
+        "baselineMaxMs": 56.7216669999998,
+        "longestBlockedWriteMs": 32203.973500000004,
+        "writers": {
+          "create-template": {
+            "attempts": 7,
+            "successes": 7,
+            "errors": {},
+            "maxMs": 32203.973500000004,
+            "p50Ms": 1.1142089999998461,
+            "p99Ms": 32203.973500000004
+          },
+          "update-template": {
+            "attempts": 7,
+            "successes": 7,
+            "errors": {},
+            "maxMs": 32203.78625,
+            "p50Ms": 1.0884169999990263,
+            "p99Ms": 32203.78625
+          },
+          "issue-certificate": {
+            "attempts": 8,
+            "successes": 7,
+            "errors": {
+              "40P01": 1
+            },
+            "maxMs": 31197.310125,
+            "p50Ms": 1.115708000000268,
+            "p99Ms": 31197.310125
+          },
+          "revoke-certificate": {
+            "attempts": 9,
+            "successes": 9,
+            "errors": {},
+            "maxMs": 32192.499042,
+            "p50Ms": 0.5270830000008573,
+            "p99Ms": 32192.499042
+          }
+        },
+        "locks": {
+          "certificates": {
+            "mode": "AccessExclusiveLock",
+            "maxWaitMs": 32189.835
+          },
+          "certificate_templates": {
+            "mode": "AccessExclusiveLock",
+            "maxWaitMs": 32201.254
+          }
+        },
+        "rewrittenTables": [],
+        "writerErrors": {
+          "issue-certificate": {
+            "40P01": 1
+          }
+        },
+        "overlap": {
+          "old:create-template": {
+            "attempts": 509,
+            "successes": 509,
+            "errors": {},
+            "maxMs": 3.4117499999993015,
+            "p50Ms": 0.31354199999623233,
+            "p99Ms": 1.507499999999709
+          },
+          "old:update-template": {
+            "attempts": 511,
+            "successes": 511,
+            "errors": {},
+            "maxMs": 7.961834000001545,
+            "p50Ms": 0.3132919999989099,
+            "p99Ms": 1.469334000001254
+          },
+          "old:issue-certificate": {
+            "attempts": 508,
+            "successes": 508,
+            "errors": {},
+            "maxMs": 3.81025000000227,
+            "p50Ms": 0.35441700000228593,
+            "p99Ms": 1.8097920000000158
+          },
+          "old:revoke-certificate": {
+            "attempts": 509,
+            "successes": 509,
+            "errors": {},
+            "maxMs": 7.980499999997846,
+            "p50Ms": 0.3271660000027623,
+            "p99Ms": 1.8982079999987036
+          },
+          "new:create-template": {
+            "attempts": 510,
+            "successes": 510,
+            "errors": {},
+            "maxMs": 2.515083999998751,
+            "p50Ms": 0.3177080000023125,
+            "p99Ms": 1.5306669999990845
+          },
+          "new:update-template": {
+            "attempts": 511,
+            "successes": 511,
+            "errors": {},
+            "maxMs": 7.154292000006535,
+            "p50Ms": 0.30916699999943376,
+            "p99Ms": 1.9501670000026934
+          },
+          "new:issue-certificate": {
+            "attempts": 508,
+            "successes": 508,
+            "errors": {},
+            "maxMs": 2.957125000000815,
+            "p50Ms": 0.36775000000488944,
+            "p99Ms": 1.7689580000005662
+          },
+          "new:revoke-certificate": {
+            "attempts": 511,
+            "successes": 511,
+            "errors": {},
+            "maxMs": 7.286332999996375,
+            "p50Ms": 0.3352500000037253,
+            "p99Ms": 1.7052500000063446
+          }
+        },
+        "agree": [
+          {
+            "name": "every row from before the migration in certificate_templates has the usages that it was issued with",
+            "count": 0
+          },
+          {
+            "name": "every row from before the migration in certificates has the usages that it was issued with",
+            "count": 0
+          },
+          {
+            "name": "the first 1,000 rows seeded into certificates are still there",
+            "count": 0
+          }
+        ],
+        "lostWrites": [],
+        "rows": {
+          "certificate_authorities": 40,
+          "certificate_authority_certs": 40,
+          "certificate_templates": 1548,
+          "certificates": 1001340,
+          "pki_collections": 10,
+          "projects": 20
+        },
+        "schema": {
+          "certificate_authorities": {
+            "oid": 341601,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              },
+              "projectId": {
+                "number": 2,
+                "type": "character varying(36)",
+                "nullable": false,
+                "default": null
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"projectId\") REFERENCES projects(id) ON DELETE CASCADE",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "certificate_authority_certs": {
+            "oid": 341612,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "certificate_templates": {
+            "oid": 341624,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              },
+              "caId": {
+                "number": 2,
+                "type": "uuid",
+                "nullable": false,
+                "default": null
+              },
+              "pkiCollectionId": {
+                "number": 3,
+                "type": "uuid",
+                "nullable": true,
+                "default": null
+              },
+              "name": {
+                "number": 4,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "commonName": {
+                "number": 5,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "subjectAlternativeName": {
+                "number": 6,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "ttl": {
+                "number": 7,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "createdAt": {
+                "number": 8,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "updatedAt": {
+                "number": 9,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "keyUsages": {
+                "number": 10,
+                "type": "text[]",
+                "nullable": true,
+                "default": null
+              },
+              "extendedKeyUsages": {
+                "number": 11,
+                "type": "text[]",
+                "nullable": true,
+                "default": null
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"caId\") REFERENCES certificate_authorities(id) ON DELETE CASCADE",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"pkiCollectionId\") REFERENCES pki_collections(id) ON DELETE SET NULL",
+                "validated": true
+              }
+            ],
+            "triggers": [
+              {
+                "definition": "BEFORE UPDATE ON public.certificate_templates FOR EACH ROW EXECUTE FUNCTION on_update_timestamp()",
+                "enabled": true
+              }
+            ]
+          },
+          "certificates": {
+            "oid": 341646,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              },
+              "createdAt": {
+                "number": 2,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "updatedAt": {
+                "number": 3,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "caId": {
+                "number": 4,
+                "type": "uuid",
+                "nullable": false,
+                "default": null
+              },
+              "status": {
+                "number": 5,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "serialNumber": {
+                "number": 6,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "friendlyName": {
+                "number": 7,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "commonName": {
+                "number": 8,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "notBefore": {
+                "number": 9,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": null
+              },
+              "notAfter": {
+                "number": 10,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": null
+              },
+              "revokedAt": {
+                "number": 11,
+                "type": "timestamp with time zone",
+                "nullable": true,
+                "default": null
+              },
+              "revocationReason": {
+                "number": 12,
+                "type": "integer",
+                "nullable": true,
+                "default": null
+              },
+              "altNames": {
+                "number": 13,
+                "type": "character varying(255)",
+                "nullable": true,
+                "default": "''::character varying"
+              },
+              "caCertId": {
+                "number": 14,
+                "type": "uuid",
+                "nullable": false,
+                "default": null
+              },
+              "certificateTemplateId": {
+                "number": 15,
+                "type": "uuid",
+                "nullable": true,
+                "default": null
+              },
+              "keyUsages": {
+                "number": 16,
+                "type": "text[]",
+                "nullable": true,
+                "default": null
+              },
+              "extendedKeyUsages": {
+                "number": 17,
+                "type": "text[]",
+                "nullable": true,
+                "default": null
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              },
+              {
+                "definition": "btree (\"serialNumber\")",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"caId\") REFERENCES certificate_authorities(id) ON DELETE CASCADE",
+                "validated": true
+              },
+              {
+                "kind": "unique constraint",
+                "definition": "UNIQUE (\"serialNumber\")",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"caCertId\") REFERENCES certificate_authority_certs(id)",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"certificateTemplateId\") REFERENCES certificate_templates(id) ON DELETE SET NULL",
+                "validated": true
+              }
+            ],
+            "triggers": [
+              {
+                "definition": "BEFORE UPDATE ON public.certificates FOR EACH ROW EXECUTE FUNCTION on_update_timestamp()",
+                "enabled": true
+              }
+            ]
+          },
+          "pki_collections": {
+            "oid": 341618,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "projects": {
+            "oid": 341596,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "character varying(36)",
+                "nullable": false,
+                "default": null
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          }
+        },
+        "outcome": {
+          "status": "completed"
+        },
+        "inserted": {
+          "certificate_templates": 1026,
+          "certificates": 1023
+        }
+      },
+      {
+        "durationMs": 29615.230374999992,
+        "baselineMaxMs": 2.7005410000056145,
+        "longestBlockedWriteMs": 29593.20362500001,
+        "writers": {
+          "create-template": {
+            "attempts": 5,
+            "successes": 5,
+            "errors": {},
+            "maxMs": 29593.20362500001,
+            "p50Ms": 0.503458999999566,
+            "p99Ms": 29593.20362500001
+          },
+          "update-template": {
+            "attempts": 5,
+            "successes": 5,
+            "errors": {},
+            "maxMs": 29591.983125000006,
+            "p50Ms": 0.49879199999850243,
+            "p99Ms": 29591.983125000006
+          },
+          "issue-certificate": {
+            "attempts": 6,
+            "successes": 5,
+            "errors": {
+              "40P01": 1
+            },
+            "maxMs": 28586.355332999992,
+            "p50Ms": 0.48491599999397295,
+            "p99Ms": 28586.355332999992
+          },
+          "revoke-certificate": {
+            "attempts": 7,
+            "successes": 7,
+            "errors": {},
+            "maxMs": 29582.383833,
+            "p50Ms": 0.42616599999018945,
+            "p99Ms": 29582.383833
+          }
+        },
+        "locks": {
+          "certificate_templates": {
+            "mode": "AccessExclusiveLock",
+            "maxWaitMs": 29567.191
+          },
+          "certificates": {
+            "mode": "AccessExclusiveLock",
+            "maxWaitMs": 29556.428
+          }
+        },
+        "rewrittenTables": [],
+        "writerErrors": {
+          "issue-certificate": {
+            "40P01": 1
+          }
+        },
+        "overlap": {
+          "old:create-template": {
+            "attempts": 509,
+            "successes": 509,
+            "errors": {},
+            "maxMs": 13.510125000000698,
+            "p50Ms": 0.29050000000279397,
+            "p99Ms": 2.4695000000065193
+          },
+          "old:update-template": {
+            "attempts": 513,
+            "successes": 513,
+            "errors": {},
+            "maxMs": 13.415915999998106,
+            "p50Ms": 0.28554199999780394,
+            "p99Ms": 2.2200420000008307
+          },
+          "old:issue-certificate": {
+            "attempts": 507,
+            "successes": 507,
+            "errors": {},
+            "maxMs": 13.649583000005805,
+            "p50Ms": 0.33054100000299513,
+            "p99Ms": 2.7376660000008997
+          },
+          "old:revoke-certificate": {
+            "attempts": 510,
+            "successes": 510,
+            "errors": {},
+            "maxMs": 13.48970800000825,
+            "p50Ms": 0.2963330000056885,
+            "p99Ms": 1.9249999999883585
+          },
+          "new:create-template": {
+            "attempts": 511,
+            "successes": 511,
+            "errors": {},
+            "maxMs": 13.483124999998836,
+            "p50Ms": 0.2917499999894062,
+            "p99Ms": 2.3549590000038734
+          },
+          "new:update-template": {
+            "attempts": 510,
+            "successes": 510,
+            "errors": {},
+            "maxMs": 22.17087499999616,
+            "p50Ms": 0.29208299999299925,
+            "p99Ms": 1.2638330000045244
+          },
+          "new:issue-certificate": {
+            "attempts": 506,
+            "successes": 506,
+            "errors": {},
+            "maxMs": 13.507499999992433,
+            "p50Ms": 0.3270409999968251,
+            "p99Ms": 2.6974579999950947
+          },
+          "new:revoke-certificate": {
+            "attempts": 507,
+            "successes": 507,
+            "errors": {},
+            "maxMs": 21.995415999990655,
+            "p50Ms": 0.30370800000673626,
+            "p99Ms": 2.549457999994047
+          }
+        },
+        "agree": [
+          {
+            "name": "every row from before the migration in certificate_templates has the usages that it was issued with",
+            "count": 0
+          },
+          {
+            "name": "every row from before the migration in certificates has the usages that it was issued with",
+            "count": 0
+          },
+          {
+            "name": "the first 1,000 rows seeded into certificates are still there",
+            "count": 0
+          }
+        ],
+        "lostWrites": [],
+        "rows": {
+          "certificate_authorities": 40,
+          "certificate_authority_certs": 40,
+          "certificate_templates": 1568,
+          "certificates": 1001358,
+          "pki_collections": 10,
+          "projects": 20
+        },
+        "schema": {
+          "certificate_authorities": {
+            "oid": 341601,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              },
+              "projectId": {
+                "number": 2,
+                "type": "character varying(36)",
+                "nullable": false,
+                "default": null
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"projectId\") REFERENCES projects(id) ON DELETE CASCADE",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "certificate_authority_certs": {
+            "oid": 341612,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "certificate_templates": {
+            "oid": 341624,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              },
+              "caId": {
+                "number": 2,
+                "type": "uuid",
+                "nullable": false,
+                "default": null
+              },
+              "pkiCollectionId": {
+                "number": 3,
+                "type": "uuid",
+                "nullable": true,
+                "default": null
+              },
+              "name": {
+                "number": 4,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "commonName": {
+                "number": 5,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "subjectAlternativeName": {
+                "number": 6,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "ttl": {
+                "number": 7,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "createdAt": {
+                "number": 8,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "updatedAt": {
+                "number": 9,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "keyUsages": {
+                "number": 10,
+                "type": "text[]",
+                "nullable": true,
+                "default": null
+              },
+              "extendedKeyUsages": {
+                "number": 11,
+                "type": "text[]",
+                "nullable": true,
+                "default": null
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"caId\") REFERENCES certificate_authorities(id) ON DELETE CASCADE",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"pkiCollectionId\") REFERENCES pki_collections(id) ON DELETE SET NULL",
+                "validated": true
+              }
+            ],
+            "triggers": [
+              {
+                "definition": "BEFORE UPDATE ON public.certificate_templates FOR EACH ROW EXECUTE FUNCTION on_update_timestamp()",
+                "enabled": true
+              }
+            ]
+          },
+          "certificates": {
+            "oid": 341646,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              },
+              "createdAt": {
+                "number": 2,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "updatedAt": {
+                "number": 3,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "caId": {
+                "number": 4,
+                "type": "uuid",
+                "nullable": false,
+                "default": null
+              },
+              "status": {
+                "number": 5,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "serialNumber": {
+                "number": 6,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "friendlyName": {
+                "number": 7,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "commonName": {
+                "number": 8,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "notBefore": {
+                "number": 9,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": null
+              },
+              "notAfter": {
+                "number": 10,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": null
+              },
+              "revokedAt": {
+                "number": 11,
+                "type": "timestamp with time zone",
+                "nullable": true,
+                "default": null
+              },
+              "revocationReason": {
+                "number": 12,
+                "type": "integer",
+                "nullable": true,
+                "default": null
+              },
+              "altNames": {
+                "number": 13,
+                "type": "character varying(255)",
+                "nullable": true,
+                "default": "''::character varying"
+              },
+              "caCertId": {
+                "number": 14,
+                "type": "uuid",
+                "nullable": false,
+                "default": null
+              },
+              "certificateTemplateId": {
+                "number": 15,
+                "type": "uuid",
+                "nullable": true,
+                "default": null
+              },
+              "keyUsages": {
+                "number": 16,
+                "type": "text[]",
+                "nullable": true,
+                "default": null
+              },
+              "extendedKeyUsages": {
+                "number": 17,
+                "type": "text[]",
+                "nullable": true,
+                "default": null
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              },
+              {
+                "definition": "btree (\"serialNumber\")",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"caId\") REFERENCES certificate_authorities(id) ON DELETE CASCADE",
+                "validated": true
+              },
+              {
+                "kind": "unique constraint",
+                "definition": "UNIQUE (\"serialNumber\")",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"caCertId\") REFERENCES certificate_authority_certs(id)",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"certificateTemplateId\") REFERENCES certificate_templates(id) ON DELETE SET NULL",
+                "validated": true
+              }
+            ],
+            "triggers": [
+              {
+                "definition": "BEFORE UPDATE ON public.certificates FOR EACH ROW EXECUTE FUNCTION on_update_timestamp()",
+                "enabled": true
+              }
+            ]
+          },
+          "pki_collections": {
+            "oid": 341618,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "projects": {
+            "oid": 341596,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "character varying(36)",
+                "nullable": false,
+                "default": null
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          }
+        },
+        "outcome": {
+          "status": "completed"
+        },
+        "inserted": {
+          "certificate_templates": 1025,
+          "certificates": 1018
+        }
+      },
+      {
+        "durationMs": 30378.629665999993,
+        "baselineMaxMs": 2.6970000000001164,
+        "longestBlockedWriteMs": 30354.909041000006,
+        "writers": {
+          "create-template": {
+            "attempts": 6,
+            "successes": 6,
+            "errors": {},
+            "maxMs": 30352.788583,
+            "p50Ms": 0.36754199999268167,
+            "p99Ms": 30352.788583
+          },
+          "update-template": {
+            "attempts": 6,
+            "successes": 6,
+            "errors": {},
+            "maxMs": 30354.909041000006,
+            "p50Ms": 0.37820799999462906,
+            "p99Ms": 30354.909041000006
+          },
+          "issue-certificate": {
+            "attempts": 6,
+            "successes": 5,
+            "errors": {
+              "40P01": 1
+            },
+            "maxMs": 29351.428792000006,
+            "p50Ms": 0.4844590000138851,
+            "p99Ms": 29351.428792000006
+          },
+          "revoke-certificate": {
+            "attempts": 8,
+            "successes": 8,
+            "errors": {},
+            "maxMs": 30341.388042000006,
+            "p50Ms": 0.5067080000007991,
+            "p99Ms": 30341.388042000006
+          }
+        },
+        "locks": {
+          "certificate_templates": {
+            "mode": "AccessExclusiveLock",
+            "maxWaitMs": 30345.16
+          },
+          "certificates": {
+            "mode": "AccessExclusiveLock",
+            "maxWaitMs": 30331.265
+          }
+        },
+        "rewrittenTables": [],
+        "writerErrors": {
+          "issue-certificate": {
+            "40P01": 1
+          }
+        },
+        "overlap": {
+          "old:create-template": {
+            "attempts": 511,
+            "successes": 511,
+            "errors": {},
+            "maxMs": 4.666291999994428,
+            "p50Ms": 0.3221659999981057,
+            "p99Ms": 1.6353329999983544
+          },
+          "old:update-template": {
+            "attempts": 511,
+            "successes": 511,
+            "errors": {},
+            "maxMs": 4.550208000000566,
+            "p50Ms": 0.3160419999912847,
+            "p99Ms": 1.528707999998005
+          },
+          "old:issue-certificate": {
+            "attempts": 510,
+            "successes": 510,
+            "errors": {},
+            "maxMs": 2.862750000000233,
+            "p50Ms": 0.36358299999847077,
+            "p99Ms": 1.8172909999993863
+          },
+          "old:revoke-certificate": {
+            "attempts": 510,
+            "successes": 510,
+            "errors": {},
+            "maxMs": 3.2506669999856967,
+            "p50Ms": 0.3413750000036089,
+            "p99Ms": 1.76620900000853
+          },
+          "new:create-template": {
+            "attempts": 510,
+            "successes": 510,
+            "errors": {},
+            "maxMs": 2.9804999999905704,
+            "p50Ms": 0.32608299999265,
+            "p99Ms": 1.6727499999979045
+          },
+          "new:update-template": {
+            "attempts": 512,
+            "successes": 512,
+            "errors": {},
+            "maxMs": 3.165666999993846,
+            "p50Ms": 0.3272080000024289,
+            "p99Ms": 1.5780830000003334
+          },
+          "new:issue-certificate": {
+            "attempts": 510,
+            "successes": 510,
+            "errors": {},
+            "maxMs": 3.1699999999982538,
+            "p50Ms": 0.35916600000928156,
+            "p99Ms": 1.7622080000001006
+          },
+          "new:revoke-certificate": {
+            "attempts": 510,
+            "successes": 510,
+            "errors": {},
+            "maxMs": 4.396082999999635,
+            "p50Ms": 0.3292079999955604,
+            "p99Ms": 1.4014999999926658
+          }
+        },
+        "agree": [
+          {
+            "name": "every row from before the migration in certificate_templates has the usages that it was issued with",
+            "count": 0
+          },
+          {
+            "name": "every row from before the migration in certificates has the usages that it was issued with",
+            "count": 0
+          },
+          {
+            "name": "the first 1,000 rows seeded into certificates are still there",
+            "count": 0
+          }
+        ],
+        "lostWrites": [],
+        "rows": {
+          "certificate_authorities": 40,
+          "certificate_authority_certs": 40,
+          "certificate_templates": 1572,
+          "certificates": 1001367,
+          "pki_collections": 10,
+          "projects": 20
+        },
+        "schema": {
+          "certificate_authorities": {
+            "oid": 341601,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              },
+              "projectId": {
+                "number": 2,
+                "type": "character varying(36)",
+                "nullable": false,
+                "default": null
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"projectId\") REFERENCES projects(id) ON DELETE CASCADE",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "certificate_authority_certs": {
+            "oid": 341612,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "certificate_templates": {
+            "oid": 341624,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              },
+              "caId": {
+                "number": 2,
+                "type": "uuid",
+                "nullable": false,
+                "default": null
+              },
+              "pkiCollectionId": {
+                "number": 3,
+                "type": "uuid",
+                "nullable": true,
+                "default": null
+              },
+              "name": {
+                "number": 4,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "commonName": {
+                "number": 5,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "subjectAlternativeName": {
+                "number": 6,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "ttl": {
+                "number": 7,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "createdAt": {
+                "number": 8,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "updatedAt": {
+                "number": 9,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "keyUsages": {
+                "number": 10,
+                "type": "text[]",
+                "nullable": true,
+                "default": null
+              },
+              "extendedKeyUsages": {
+                "number": 11,
+                "type": "text[]",
+                "nullable": true,
+                "default": null
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"caId\") REFERENCES certificate_authorities(id) ON DELETE CASCADE",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"pkiCollectionId\") REFERENCES pki_collections(id) ON DELETE SET NULL",
+                "validated": true
+              }
+            ],
+            "triggers": [
+              {
+                "definition": "BEFORE UPDATE ON public.certificate_templates FOR EACH ROW EXECUTE FUNCTION on_update_timestamp()",
+                "enabled": true
+              }
+            ]
+          },
+          "certificates": {
+            "oid": 341646,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              },
+              "createdAt": {
+                "number": 2,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "updatedAt": {
+                "number": 3,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "caId": {
+                "number": 4,
+                "type": "uuid",
+                "nullable": false,
+                "default": null
+              },
+              "status": {
+                "number": 5,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "serialNumber": {
+                "number": 6,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "friendlyName": {
+                "number": 7,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "commonName": {
+                "number": 8,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "notBefore": {
+                "number": 9,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": null
+              },
+              "notAfter": {
+                "number": 10,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": null
+              },
+              "revokedAt": {
+                "number": 11,
+                "type": "timestamp with time zone",
+                "nullable": true,
+                "default": null
+              },
+              "revocationReason": {
+                "number": 12,
+                "type": "integer",
+                "nullable": true,
+                "default": null
+              },
+              "altNames": {
+                "number": 13,
+                "type": "character varying(255)",
+                "nullable": true,
+                "default": "''::character varying"
+              },
+              "caCertId": {
+                "number": 14,
+                "type": "uuid",
+                "nullable": false,
+                "default": null
+              },
+              "certificateTemplateId": {
+                "number": 15,
+                "type": "uuid",
+                "nullable": true,
+                "default": null
+              },
+              "keyUsages": {
+                "number": 16,
+                "type": "text[]",
+                "nullable": true,
+                "default": null
+              },
+              "extendedKeyUsages": {
+                "number": 17,
+                "type": "text[]",
+                "nullable": true,
+                "default": null
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              },
+              {
+                "definition": "btree (\"serialNumber\")",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"caId\") REFERENCES certificate_authorities(id) ON DELETE CASCADE",
+                "validated": true
+              },
+              {
+                "kind": "unique constraint",
+                "definition": "UNIQUE (\"serialNumber\")",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"caCertId\") REFERENCES certificate_authority_certs(id)",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"certificateTemplateId\") REFERENCES certificate_templates(id) ON DELETE SET NULL",
+                "validated": true
+              }
+            ],
+            "triggers": [
+              {
+                "definition": "BEFORE UPDATE ON public.certificates FOR EACH ROW EXECUTE FUNCTION on_update_timestamp()",
+                "enabled": true
+              }
+            ]
+          },
+          "pki_collections": {
+            "oid": 341618,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "projects": {
+            "oid": 341596,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "character varying(36)",
+                "nullable": false,
+                "default": null
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          }
+        },
+        "outcome": {
+          "status": "completed"
+        },
+        "inserted": {
+          "certificate_templates": 1027,
+          "certificates": 1025
+        }
+      }
+    ],
+    "startedAt": "2026-12-20T03:27:57.149Z",
+    "finishedAt": "2026-12-20T03:29:49.525Z",
+    "missing": [],
+    "loosened": [],
+    "destroyed": []
+  }
+}

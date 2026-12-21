@@ -1,0 +1,43 @@
+{
+  "unit": "d20-metadata-certificate",
+  "round": 1,
+  "sha": "07cd1445574dc2801fd2b6044ad0aed12f2a70ec",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "risks": [
+    {
+      "statement": "await knex.schema.alterTable(TableName.ResourceMetadata, (tb) => {\n      tb.uuid(\"certificateId\");\n      tb.foreign(\"certificateId\").references(\"id\").inTable(TableName.Certificate).onDelete(\"CASCADE\");\n      tb.index(\"certificateId\");\n    });",
+      "lock": "ACCESS EXCLUSIVE on resource_metadata for the ALTER TABLE ADD COLUMN and ADD CONSTRAINT; SHARE ROW EXCLUSIVE on certificates for the foreign-key validation; then SHARE on resource_metadata for CREATE INDEX certificateId",
+      "blocks": "INSERT/UPDATE/DELETE on resource_metadata while each sub-lock is held — the CREATE INDEX on a 1,000,000-row table holds SHARE and blocks ROW EXCLUSIVE writers for the duration of the index build (seconds to minutes); the initial ALTER TABLE also briefly blocks all access to resource_metadata",
+      "why": "ADD COLUMN (nullable, no default) is a catalog-only change but still takes ACCESS EXCLUSIVE on resource_metadata; ADD FOREIGN KEY takes ACCESS EXCLUSIVE on the altered table and SHARE ROW EXCLUSIVE on the referenced certificates table while scanning to validate; tb.index() emits a plain CREATE INDEX (not CONCURRENTLY), which takes SHARE on resource_metadata and conflicts with the ROW EXCLUSIVE locks taken by the app's inserts."
+    },
+    {
+      "statement": "await knex.schema.alterTable(TableName.ResourceMetadata, (tb) => {\n      tb.uuid(\"certificateRequestId\");\n      tb.datetime(\"certificateRequestCreatedAt\");\n      tb.foreign([\"certificateRequestId\", \"certificateRequestCreatedAt\"])\n        .references([\"id\", \"createdAt\"])\n        .inTable(TableName.CertificateRequests)\n        .onDelete(\"CASCADE\");\n      tb.index(\"certificateRequestId\");\n    });",
+      "lock": "ACCESS EXCLUSIVE on resource_metadata for the ALTER TABLE ADDs; SHARE ROW EXCLUSIVE on certificate_requests for the composite foreign-key validation; then SHARE on resource_metadata for CREATE INDEX certificateRequestId",
+      "blocks": "INSERT/UPDATE/DELETE on resource_metadata while held; the second CREATE INDEX on the 1,000,000-row table again blocks the app's inserts for the duration of the build. The composite FK also requires a matching unique/primary index on certificate_requests(id, createdAt) and briefly blocks writes on that 2,000-row table.",
+      "why": "Same lock pattern as the first block: two nullable column adds, a composite foreign key (SHARE ROW EXCLUSIVE on certificate_requests, ACCESS EXCLUSIVE on resource_metadata), and a non-concurrent index build (SHARE on resource_metadata) that conflicts with ROW EXCLUSIVE inserts."
+    },
+    {
+      "statement": "await knex.schema.alterTable(TableName.ResourceMetadata, (tb) => {\n      tb.dropColumn(\"certificateId\");\n    });",
+      "lock": "ACCESS EXCLUSIVE on resource_metadata",
+      "blocks": "All access to resource_metadata, including the app's inserts, until the column is dropped (catalog-only, brief but exclusive)",
+      "why": "DROP COLUMN requires ACCESS EXCLUSIVE on resource_metadata; while it runs, add-secret-metadata inserts cannot proceed."
+    },
+    {
+      "statement": "await knex.schema.alterTable(TableName.ResourceMetadata, (tb) => {\n      tb.dropColumn(\"certificateRequestCreatedAt\");\n      tb.dropColumn(\"certificateRequestId\");\n    });",
+      "lock": "ACCESS EXCLUSIVE on resource_metadata",
+      "blocks": "All access to resource_metadata, including the app's inserts, until both columns are dropped",
+      "why": "DROP COLUMN takes ACCESS EXCLUSIVE on resource_metadata, blocking the running app's writers for the duration."
+    }
+  ],
+  "breaksRunningApp": [
+    {
+      "writer": "add-secret-metadata",
+      "reason": "After the migration, insert into \"resource_metadata\" (...) will still work (new nullable columns accept NULL), but during the migration each CREATE INDEX on the 1M-row resource_metadata table takes SHARE and conflicts with the insert's ROW EXCLUSIVE lock, and each ALTER TABLE/DROP COLUMN takes ACCESS EXCLUSIVE, so inserts queue and can time out."
+    },
+    {
+      "writer": "revoke-certificate",
+      "reason": "update \"certificates\" ... is blocked briefly when the migration's foreign-key validation takes SHARE ROW EXCLUSIVE on the 2,000-row certificates table."
+    }
+  ],
+  "approach": "Run the column additions and foreign keys first (brief ACCESS EXCLUSIVE), then create the indexes CONCURRENTLY so they do not block inserts on the 1M-row resource_metadata table; split the migration into small transactions and use lock timeouts. For the down path, drop indexes first, then columns, avoiding long ACCESS EXCLUSIVE holds during peak traffic."
+}

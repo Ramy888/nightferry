@@ -42,6 +42,14 @@ It goes slower and prints the `kill -9 <pid>` to run in another terminal. Wait f
 
 The default address is `postgres://postgres@127.0.0.1:55433/postgres`, the Postgres of [`compose.yaml`](compose.yaml). It has no password, listens only on this machine, keeps its data in memory and loses it when stopped. To use your own, set `NIGHTFERRY_DATABASE_URL` in the shell (this command does not read `.env`) to a role that may create databases. The test drops and creates the database it is named for.
 
+## A real night
+
+On the night of December 20 the crew ran for 10 hours 7 minutes without anyone touching it, from 18:13 to 04:20 UTC. It rehearsed 20 migrations, merged 16 rewrites, found 3 safe as they were and parked 1. The longest time a write was blocked fell from 26,448 ms to 18 ms in `certificate-order-id`, and the rewrites took the app's failed writes from 18,687 to 0. Eight destructive steps wait on their branches for a person to sign.
+
+The parked one is `token-auth-method`: SonarQube Cloud could not be reached for 30 minutes, so its pull request ([#44](https://github.com/Ramy888/nightferry/pull/44)) got no verdict and was left unmerged.
+
+The [log](runs/n1/night.log) has a UTC time on every line. The [Morning Report](runs/n1/report.md) says what went wrong too. The other folders in `runs/` are the dress runs before it, with merging turned off except for `m1`.
+
 ## Run a night
 
 ```sh
@@ -82,10 +90,10 @@ The night ends by writing `runs/<night>/report.md`, beside `night.log` and a fol
 - the night itself: duration, kills it recovered from, model fallbacks;
 - the commands to judge each rewrite again yourself.
 
-[This one](test/crew/reports/whole-night.md) shows its form; it is a test's expected output, and its numbers are made up. To write a night's report again from its files:
+[This is the report](runs/n1/report.md) of the night of December 20, and [its log](runs/n1/night.log). To write a night's report again from its files:
 
 ```sh
-npm run report -- --night d21
+npm run report -- --night n1
 ```
 
 ## The crew
@@ -149,7 +157,7 @@ A model that is busy or out of reach is asked again for about ten minutes before
 | [`token-sub-organization`](target/token-sub-organization/README.md) | `20251127192155_adds-sub-organization-id-to-identity-access-tokens` | Ties a token to a sub-organization, with a foreign key |
 | [`user-email-case`](target/user-email-case/README.md) | `20250430174352_email-case-change` | Puts emails and usernames in lower case; adds an index on the lower-case username |
 
-All twenty come from [Infisical](https://github.com/Infisical/infisical), from outside its `ee/` folders, under the MIT licence ([copy](target/certificates/LICENSE)). Each is a slice of that project's schema and code, filled with made-up rows; none of its users' data is here. The targets' READMEs name the commits, what was adapted, and what could not be confirmed about the real schema.
+All twenty come from [Infisical](https://github.com/Infisical/infisical), from outside its `ee/` folders, under the MIT licence ([copy](target/certificates/LICENSE)). Since the night of December 20, sixteen targets' folders hold the crew's rewrites; upstream's originals are in [`test/judge/originals/`](test/judge/originals/). Each is a slice of that project's schema and code, filled with made-up rows; none of its users' data is here. The targets' READMEs name the commits, what was adapted, and what could not be confirmed about the real schema.
 
 ## Limits
 
@@ -159,7 +167,7 @@ All twenty come from [Infisical](https://github.com/Infisical/infisical), from o
 - The copies are production-sized in rows, not copies of production: made-up data, on your hardware, with a few writers. A migration judged safe here is not proven safe on another database. For example, `certificate_requests` is partitioned upstream and a plain table here.
 - The migrations of a night are handled one after another.
 - It is tied to GitHub and SonarQube Cloud. The project's results must be readable without a token, and the analysis itself runs in [CI](.github/workflows/ci.yml).
-- The tests use stand-ins for the models, Tirion and GitHub. This repository holds no record of a real night yet.
+- The tests use stand-ins for the models, Tirion and GitHub.
 
 ## Built with
 

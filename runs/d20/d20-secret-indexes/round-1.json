@@ -1,0 +1,1030 @@
+{
+  "unit": "d20-secret-indexes",
+  "round": 1,
+  "sha": "21808dedc3658e5fe144cbb532567ab783a3ae0d",
+  "passed": true,
+  "reasons": [],
+  "changedFiles": [
+    "target/secret-indexes/README.md",
+    "target/secret-indexes/migrations/20240522225402_secrets-index-on-folder-id-user-id.ts",
+    "test/target/secret-indexes.test.ts"
+  ],
+  "commands": [
+    {
+      "command": "npm run typecheck",
+      "passed": true,
+      "failing": [],
+      "output": ""
+    },
+    {
+      "command": "npm test",
+      "passed": true,
+      "failing": [],
+      "output": ""
+    }
+  ],
+  "contracts": [],
+  "rewrite": {
+    "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+    "instructions": "Rewrite `target/secret-indexes/migrations/20240522225402_secrets-index-on-folder-id-user-id.ts` so the index is built without stalling create-secret/update-secret. Do not create or modify app code; do not touch `target/secret-indexes/writers.ts` except to read it for context. Do not rename or drop anything.\n\nSteps, in order:\n\n1. In `up(knex)`:\n   a. Keep the table guard using `knex.schema.hasTable(TableName.Secret)`.\n   b. Keep the column-existence guards using `knex.schema.hasColumn(TableName.Secret, \"folderId\")` and `knex.schema.hasColumn(TableName.Secret, \"userId\")`.\n   c. Before issuing the index statement, end the migration’s implicit transaction with `await knex.raw(\"COMMIT\")` (wrap in try/catch so a missing transaction is harmless), because `CREATE INDEX CONCURRENTLY` is forbidden inside a transaction block.\n   d. Run `CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_secret_folder_id_user_id ON \"secret\" (\"folderId\", \"userId\")` via `knex.raw()`. Use the explicit name `idx_secret_folder_id_user_id` so `down` can drop it deterministically. If the columns do not both exist, skip creation.\n   e. Restart a transaction with `await knex.raw(\"BEGIN\")` so any remaining Knex work stays transactional.\n   f. Add a comment stating that `CREATE INDEX CONCURRENTLY` takes only SHARE UPDATE EXCLUSIVE and is not held until migration commit, so INSERT/UPDATE are never blocked during the build on the 1M-row table.\n\n2. In `down(knex)`:\n   a. Keep the table guard.\n   b. Before issuing the drop statement, end the migration’s implicit transaction with `await knex.raw(\"COMMIT\")` (try/catch).\n   c. Verify the index exists by querying `pg_indexes` (or `SELECT to_regclass('idx_secret_folder_id_user_id')`), then run `DROP INDEX CONCURRENTLY IF EXISTS idx_secret_folder_id_user_id` via `knex.raw()`. Do not use `DROP INDEX` (ACCESS EXCLUSIVE).\n   d. Restart a transaction with `await knex.raw(\"BEGIN\")`.\n   e. Add a comment stating that `DROP INDEX CONCURRENTLY` avoids the ACCESS EXCLUSIVE lock that blocked all access, including SELECT, in the original.\n\n3. Solve the measured problem:\n   - Original `up` ran `t.index([...])` inside Knex’s transaction, taking SHARE and holding it until commit; on 1,000,000 rows this blocked create-secret/update-secret (INSERT/UPDATE need ROW EXCLUSIVE) for the whole build — measured 728 ms median for update-secret, over the 250 ms bound. Solved by running `CREATE INDEX CONCURRENTLY` outside the transaction: lock mode is SHARE UPDATE EXCLUSIVE, released immediately after the statement, so writers are not queued behind the index build.\n   - Original `down` ran `t.dropIndex([...])` inside the transaction, taking ACCESS EXCLUSIVE and pausing even readers. Solved by `DROP INDEX CONCURRENTLY` outside the transaction.\n\n4. Idempotency: `up` must be safe to re-run if the index already exists (use `IF NOT EXISTS` / existence check). `down` must be safe to re-run if the index is already gone.\n\nDeliver only the rewritten migration file content in your response.",
+    "summary": "I rewrote the migration so it builds the index without making the app's reads or writes wait. `npm run typecheck` and `npm test` both pass (1,188 tests). I didn't repeat the 1,000,000-row load measurement, so there is no new figure to set against the 728 ms. The tests show that writes go through while the build is in progress, on 1,000 rows.\n\n**What changed**\n- **`up`**: runs outside a transaction and builds the index with `CREATE INDEX CONCURRENTLY` through `ensureIndex`. If it was interrupted, running it again keeps a finished index, waits up to 5 minutes for a build still running, or rebuilds an invalid one. It does nothing if the table or either column is missing.\n- **`down`**: uses `DROP INDEX CONCURRENTLY IF EXISTS`, so it is safe to repeat.\n- **Tests**: the new ones in `test/target/secret-indexes.test.ts` cover:\n  - writes continuing during the build and the drop\n  - recovery from a cancelled build\n  - re-running after the index was built but not recorded\n  - rolling back when the index is already gone\n  - a missing table or column\n- **README**: `target/secret-indexes/README.md` describes the change.\n\n**Where I departed from the approach**\n- **No raw `COMMIT`/`BEGIN`:** the rules require `config = { transaction: false }` with `ensureIndex`. Raw statements would also bypass Knex's own transaction handling.\n- **Index name:** I kept `secrets_folderid_userid_index`, the name the original migration creates, instead of `idx_secret_folder_id_user_id`. A database that already has the index keeps it and doesn't get a second one.\n- **Table name:** it is `secrets`, not `secret`.\n- **No existence checks in `down`:** `IF EXISTS` already covers a missing table or index.\n\n**No `lock_timeout`:** neither statement takes a table lock that blocks reads or writes. A timeout could also abort the build and leave an invalid index. The trade-off is that a long-running open transaction delays the migration, though not the app.\n\nNo contract step is needed, and nothing is committed.",
+    "seconds": 176.244
+  },
+  "judged": {
+    "target": "secret-indexes",
+    "sha": "21808dedc3658e5fe144cbb532567ab783a3ae0d",
+    "rows": 1000000,
+    "verdict": "safe",
+    "reasons": [],
+    "blockedMs": 4.555832999998529,
+    "boundMs": 250,
+    "runs": [
+      {
+        "durationMs": 544.4790419999999,
+        "baselineMaxMs": 4.10379200000034,
+        "longestBlockedWriteMs": 6.96074999999928,
+        "writers": {
+          "create-secret": {
+            "attempts": 83,
+            "successes": 83,
+            "errors": {},
+            "maxMs": 6.96074999999928,
+            "p50Ms": 0.391208000000006,
+            "p99Ms": 6.96074999999928
+          },
+          "update-secret": {
+            "attempts": 86,
+            "successes": 86,
+            "errors": {},
+            "maxMs": 6.91412500000024,
+            "p50Ms": 0.34620799999993324,
+            "p99Ms": 6.91412500000024
+          }
+        },
+        "locks": {},
+        "rewrittenTables": [],
+        "writerErrors": {},
+        "overlap": {
+          "old:create-secret": {
+            "attempts": 412,
+            "successes": 412,
+            "errors": {},
+            "maxMs": 14.137207999999191,
+            "p50Ms": 1.1427499999999782,
+            "p99Ms": 7.994042000000263
+          },
+          "old:update-secret": {
+            "attempts": 421,
+            "successes": 421,
+            "errors": {},
+            "maxMs": 13.99054200000046,
+            "p50Ms": 0.9466249999995853,
+            "p99Ms": 6.7271660000005795
+          },
+          "new:create-secret": {
+            "attempts": 412,
+            "successes": 412,
+            "errors": {},
+            "maxMs": 13.944083999999748,
+            "p50Ms": 1.1793750000006185,
+            "p99Ms": 8.030875000000378
+          },
+          "new:update-secret": {
+            "attempts": 423,
+            "successes": 423,
+            "errors": {},
+            "maxMs": 10.346458999999413,
+            "p50Ms": 0.978041000000303,
+            "p99Ms": 5.4484999999995125
+          }
+        },
+        "agree": [
+          {
+            "name": "secrets has no invalid index",
+            "count": 0
+          },
+          {
+            "name": "the first 1,000 rows seeded into secrets are still there",
+            "count": 0
+          },
+          {
+            "name": "every folderId in secrets exists in secret_folders",
+            "count": 0
+          },
+          {
+            "name": "a secret has a user exactly when it is personal",
+            "count": 0
+          }
+        ],
+        "lostWrites": [],
+        "rows": {
+          "secret_folders": 49,
+          "secrets": 1001195,
+          "users": 20
+        },
+        "schema": {
+          "secret_folders": {
+            "oid": 342418,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "secrets": {
+            "oid": 342424,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              },
+              "version": {
+                "number": 2,
+                "type": "integer",
+                "nullable": false,
+                "default": "1"
+              },
+              "type": {
+                "number": 3,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": "'shared'::character varying"
+              },
+              "secretBlindIndex": {
+                "number": 4,
+                "type": "text",
+                "nullable": true,
+                "default": null
+              },
+              "secretKeyCiphertext": {
+                "number": 5,
+                "type": "text",
+                "nullable": false,
+                "default": null
+              },
+              "secretKeyIV": {
+                "number": 6,
+                "type": "text",
+                "nullable": false,
+                "default": null
+              },
+              "secretKeyTag": {
+                "number": 7,
+                "type": "text",
+                "nullable": false,
+                "default": null
+              },
+              "secretValueCiphertext": {
+                "number": 8,
+                "type": "text",
+                "nullable": false,
+                "default": null
+              },
+              "secretValueIV": {
+                "number": 9,
+                "type": "text",
+                "nullable": false,
+                "default": null
+              },
+              "secretValueTag": {
+                "number": 10,
+                "type": "text",
+                "nullable": false,
+                "default": null
+              },
+              "secretCommentCiphertext": {
+                "number": 11,
+                "type": "text",
+                "nullable": true,
+                "default": null
+              },
+              "secretCommentIV": {
+                "number": 12,
+                "type": "text",
+                "nullable": true,
+                "default": null
+              },
+              "secretCommentTag": {
+                "number": 13,
+                "type": "text",
+                "nullable": true,
+                "default": null
+              },
+              "secretReminderNote": {
+                "number": 14,
+                "type": "character varying(255)",
+                "nullable": true,
+                "default": null
+              },
+              "secretReminderRepeatDays": {
+                "number": 15,
+                "type": "integer",
+                "nullable": true,
+                "default": null
+              },
+              "skipMultilineEncoding": {
+                "number": 16,
+                "type": "boolean",
+                "nullable": true,
+                "default": "false"
+              },
+              "algorithm": {
+                "number": 17,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": "'aes-256-gcm'::character varying"
+              },
+              "keyEncoding": {
+                "number": 18,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": "'utf8'::character varying"
+              },
+              "metadata": {
+                "number": 19,
+                "type": "jsonb",
+                "nullable": true,
+                "default": null
+              },
+              "userId": {
+                "number": 20,
+                "type": "uuid",
+                "nullable": true,
+                "default": null
+              },
+              "folderId": {
+                "number": 21,
+                "type": "uuid",
+                "nullable": false,
+                "default": null
+              },
+              "createdAt": {
+                "number": 22,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "updatedAt": {
+                "number": 23,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              },
+              {
+                "definition": "btree (\"secretBlindIndex\")",
+                "unique": false,
+                "valid": true
+              },
+              {
+                "definition": "btree (\"folderId\", \"userId\")",
+                "unique": false,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"userId\") REFERENCES users(id) ON DELETE CASCADE",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"folderId\") REFERENCES secret_folders(id) ON DELETE CASCADE",
+                "validated": true
+              }
+            ],
+            "triggers": [
+              {
+                "definition": "BEFORE UPDATE ON public.secrets FOR EACH ROW EXECUTE FUNCTION on_update_timestamp()",
+                "enabled": true
+              }
+            ]
+          },
+          "users": {
+            "oid": 342412,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          }
+        },
+        "outcome": {
+          "status": "completed"
+        },
+        "inserted": {
+          "secrets": 907
+        }
+      },
+      {
+        "durationMs": 442.4145840000001,
+        "baselineMaxMs": 5.788249999999607,
+        "longestBlockedWriteMs": 4.3353749999987485,
+        "writers": {
+          "create-secret": {
+            "attempts": 67,
+            "successes": 67,
+            "errors": {},
+            "maxMs": 4.3353749999987485,
+            "p50Ms": 0.3048749999998108,
+            "p99Ms": 4.3353749999987485
+          },
+          "update-secret": {
+            "attempts": 69,
+            "successes": 69,
+            "errors": {},
+            "maxMs": 3.681124999999156,
+            "p50Ms": 0.31124999999883585,
+            "p99Ms": 3.681124999999156
+          }
+        },
+        "locks": {},
+        "rewrittenTables": [],
+        "writerErrors": {},
+        "overlap": {
+          "old:create-secret": {
+            "attempts": 465,
+            "successes": 465,
+            "errors": {},
+            "maxMs": 7.080290999998397,
+            "p50Ms": 0.5799170000027516,
+            "p99Ms": 3.901417000000947
+          },
+          "old:update-secret": {
+            "attempts": 498,
+            "successes": 498,
+            "errors": {},
+            "maxMs": 3.955707999999504,
+            "p50Ms": 0.2789169999996375,
+            "p99Ms": 2.2094580000011774
+          },
+          "new:create-secret": {
+            "attempts": 465,
+            "successes": 465,
+            "errors": {},
+            "maxMs": 7.091333000000304,
+            "p50Ms": 0.578125,
+            "p99Ms": 3.848082999998951
+          },
+          "new:update-secret": {
+            "attempts": 497,
+            "successes": 497,
+            "errors": {},
+            "maxMs": 3.5956249999999272,
+            "p50Ms": 0.2743750000008731,
+            "p99Ms": 2.5163330000013957
+          }
+        },
+        "agree": [
+          {
+            "name": "secrets has no invalid index",
+            "count": 0
+          },
+          {
+            "name": "the first 1,000 rows seeded into secrets are still there",
+            "count": 0
+          },
+          {
+            "name": "every folderId in secrets exists in secret_folders",
+            "count": 0
+          },
+          {
+            "name": "a secret has a user exactly when it is personal",
+            "count": 0
+          }
+        ],
+        "lostWrites": [],
+        "rows": {
+          "secret_folders": 49,
+          "secrets": 1001287,
+          "users": 20
+        },
+        "schema": {
+          "secret_folders": {
+            "oid": 342418,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "secrets": {
+            "oid": 342424,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              },
+              "version": {
+                "number": 2,
+                "type": "integer",
+                "nullable": false,
+                "default": "1"
+              },
+              "type": {
+                "number": 3,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": "'shared'::character varying"
+              },
+              "secretBlindIndex": {
+                "number": 4,
+                "type": "text",
+                "nullable": true,
+                "default": null
+              },
+              "secretKeyCiphertext": {
+                "number": 5,
+                "type": "text",
+                "nullable": false,
+                "default": null
+              },
+              "secretKeyIV": {
+                "number": 6,
+                "type": "text",
+                "nullable": false,
+                "default": null
+              },
+              "secretKeyTag": {
+                "number": 7,
+                "type": "text",
+                "nullable": false,
+                "default": null
+              },
+              "secretValueCiphertext": {
+                "number": 8,
+                "type": "text",
+                "nullable": false,
+                "default": null
+              },
+              "secretValueIV": {
+                "number": 9,
+                "type": "text",
+                "nullable": false,
+                "default": null
+              },
+              "secretValueTag": {
+                "number": 10,
+                "type": "text",
+                "nullable": false,
+                "default": null
+              },
+              "secretCommentCiphertext": {
+                "number": 11,
+                "type": "text",
+                "nullable": true,
+                "default": null
+              },
+              "secretCommentIV": {
+                "number": 12,
+                "type": "text",
+                "nullable": true,
+                "default": null
+              },
+              "secretCommentTag": {
+                "number": 13,
+                "type": "text",
+                "nullable": true,
+                "default": null
+              },
+              "secretReminderNote": {
+                "number": 14,
+                "type": "character varying(255)",
+                "nullable": true,
+                "default": null
+              },
+              "secretReminderRepeatDays": {
+                "number": 15,
+                "type": "integer",
+                "nullable": true,
+                "default": null
+              },
+              "skipMultilineEncoding": {
+                "number": 16,
+                "type": "boolean",
+                "nullable": true,
+                "default": "false"
+              },
+              "algorithm": {
+                "number": 17,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": "'aes-256-gcm'::character varying"
+              },
+              "keyEncoding": {
+                "number": 18,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": "'utf8'::character varying"
+              },
+              "metadata": {
+                "number": 19,
+                "type": "jsonb",
+                "nullable": true,
+                "default": null
+              },
+              "userId": {
+                "number": 20,
+                "type": "uuid",
+                "nullable": true,
+                "default": null
+              },
+              "folderId": {
+                "number": 21,
+                "type": "uuid",
+                "nullable": false,
+                "default": null
+              },
+              "createdAt": {
+                "number": 22,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "updatedAt": {
+                "number": 23,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              },
+              {
+                "definition": "btree (\"secretBlindIndex\")",
+                "unique": false,
+                "valid": true
+              },
+              {
+                "definition": "btree (\"folderId\", \"userId\")",
+                "unique": false,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"userId\") REFERENCES users(id) ON DELETE CASCADE",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"folderId\") REFERENCES secret_folders(id) ON DELETE CASCADE",
+                "validated": true
+              }
+            ],
+            "triggers": [
+              {
+                "definition": "BEFORE UPDATE ON public.secrets FOR EACH ROW EXECUTE FUNCTION on_update_timestamp()",
+                "enabled": true
+              }
+            ]
+          },
+          "users": {
+            "oid": 342412,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          }
+        },
+        "outcome": {
+          "status": "completed"
+        },
+        "inserted": {
+          "secrets": 997
+        }
+      },
+      {
+        "durationMs": 979.208666999999,
+        "baselineMaxMs": 16.517917000001034,
+        "longestBlockedWriteMs": 4.555832999998529,
+        "writers": {
+          "create-secret": {
+            "attempts": 157,
+            "successes": 157,
+            "errors": {},
+            "maxMs": 3.6393330000028072,
+            "p50Ms": 0.4724999999998545,
+            "p99Ms": 3.075250000001688
+          },
+          "update-secret": {
+            "attempts": 159,
+            "successes": 159,
+            "errors": {},
+            "maxMs": 4.555832999998529,
+            "p50Ms": 0.22258399999918765,
+            "p99Ms": 1.4707500000004075
+          }
+        },
+        "locks": {},
+        "rewrittenTables": [],
+        "writerErrors": {},
+        "overlap": {
+          "old:create-secret": {
+            "attempts": 455,
+            "successes": 455,
+            "errors": {},
+            "maxMs": 2.291458000003331,
+            "p50Ms": 0.8223749999997381,
+            "p99Ms": 1.481999999999971
+          },
+          "old:update-secret": {
+            "attempts": 456,
+            "successes": 456,
+            "errors": {},
+            "maxMs": 2.380042000000685,
+            "p50Ms": 0.6574590000018361,
+            "p99Ms": 1.1568330000009155
+          },
+          "new:create-secret": {
+            "attempts": 455,
+            "successes": 455,
+            "errors": {},
+            "maxMs": 2.3564170000026934,
+            "p50Ms": 0.8176249999996799,
+            "p99Ms": 1.4761250000010477
+          },
+          "new:update-secret": {
+            "attempts": 456,
+            "successes": 456,
+            "errors": {},
+            "maxMs": 1.6740839999984019,
+            "p50Ms": 0.681416999999783,
+            "p99Ms": 1.1879999999982829
+          }
+        },
+        "agree": [
+          {
+            "name": "secrets has no invalid index",
+            "count": 0
+          },
+          {
+            "name": "the first 1,000 rows seeded into secrets are still there",
+            "count": 0
+          },
+          {
+            "name": "every folderId in secrets exists in secret_folders",
+            "count": 0
+          },
+          {
+            "name": "a secret has a user exactly when it is personal",
+            "count": 0
+          }
+        ],
+        "lostWrites": [],
+        "rows": {
+          "secret_folders": 49,
+          "secrets": 1001366,
+          "users": 20
+        },
+        "schema": {
+          "secret_folders": {
+            "oid": 342418,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "secrets": {
+            "oid": 342424,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              },
+              "version": {
+                "number": 2,
+                "type": "integer",
+                "nullable": false,
+                "default": "1"
+              },
+              "type": {
+                "number": 3,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": "'shared'::character varying"
+              },
+              "secretBlindIndex": {
+                "number": 4,
+                "type": "text",
+                "nullable": true,
+                "default": null
+              },
+              "secretKeyCiphertext": {
+                "number": 5,
+                "type": "text",
+                "nullable": false,
+                "default": null
+              },
+              "secretKeyIV": {
+                "number": 6,
+                "type": "text",
+                "nullable": false,
+                "default": null
+              },
+              "secretKeyTag": {
+                "number": 7,
+                "type": "text",
+                "nullable": false,
+                "default": null
+              },
+              "secretValueCiphertext": {
+                "number": 8,
+                "type": "text",
+                "nullable": false,
+                "default": null
+              },
+              "secretValueIV": {
+                "number": 9,
+                "type": "text",
+                "nullable": false,
+                "default": null
+              },
+              "secretValueTag": {
+                "number": 10,
+                "type": "text",
+                "nullable": false,
+                "default": null
+              },
+              "secretCommentCiphertext": {
+                "number": 11,
+                "type": "text",
+                "nullable": true,
+                "default": null
+              },
+              "secretCommentIV": {
+                "number": 12,
+                "type": "text",
+                "nullable": true,
+                "default": null
+              },
+              "secretCommentTag": {
+                "number": 13,
+                "type": "text",
+                "nullable": true,
+                "default": null
+              },
+              "secretReminderNote": {
+                "number": 14,
+                "type": "character varying(255)",
+                "nullable": true,
+                "default": null
+              },
+              "secretReminderRepeatDays": {
+                "number": 15,
+                "type": "integer",
+                "nullable": true,
+                "default": null
+              },
+              "skipMultilineEncoding": {
+                "number": 16,
+                "type": "boolean",
+                "nullable": true,
+                "default": "false"
+              },
+              "algorithm": {
+                "number": 17,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": "'aes-256-gcm'::character varying"
+              },
+              "keyEncoding": {
+                "number": 18,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": "'utf8'::character varying"
+              },
+              "metadata": {
+                "number": 19,
+                "type": "jsonb",
+                "nullable": true,
+                "default": null
+              },
+              "userId": {
+                "number": 20,
+                "type": "uuid",
+                "nullable": true,
+                "default": null
+              },
+              "folderId": {
+                "number": 21,
+                "type": "uuid",
+                "nullable": false,
+                "default": null
+              },
+              "createdAt": {
+                "number": 22,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "updatedAt": {
+                "number": 23,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              },
+              {
+                "definition": "btree (\"secretBlindIndex\")",
+                "unique": false,
+                "valid": true
+              },
+              {
+                "definition": "btree (\"folderId\", \"userId\")",
+                "unique": false,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"userId\") REFERENCES users(id) ON DELETE CASCADE",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"folderId\") REFERENCES secret_folders(id) ON DELETE CASCADE",
+                "validated": true
+              }
+            ],
+            "triggers": [
+              {
+                "definition": "BEFORE UPDATE ON public.secrets FOR EACH ROW EXECUTE FUNCTION on_update_timestamp()",
+                "enabled": true
+              }
+            ]
+          },
+          "users": {
+            "oid": 342412,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          }
+        },
+        "outcome": {
+          "status": "completed"
+        },
+        "inserted": {
+          "secrets": 1067
+        }
+      }
+    ],
+    "startedAt": "2026-12-20T05:39:21.962Z",
+    "finishedAt": "2026-12-20T05:39:48.200Z",
+    "missing": [],
+    "loosened": [],
+    "destroyed": []
+  }
+}

@@ -1,0 +1,41 @@
+{
+  "unit": "n1-user-email-case",
+  "round": 1,
+  "sha": "e3b711f29022448edaf63b513dc616c5097558d0",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "risks": [
+    {
+      "statement": "email: knex.raw(\"lower(email)\")",
+      "lock": "RowExclusiveLock on users plus row-level exclusive locks on every row where isGhost = false, held for the whole autocommit statement",
+      "blocks": "verify-email and login UPDATEs by id block on row-level locks when they target a non-ghost row the migration is rewriting; anything needing ShareLock or higher also queues behind the table lock",
+      "why": "Rewriting email on potentially all 100,000 users is a large UPDATE; row locks are held until the statement commits, so app UPDATEs hitting those rows stall until it finishes and can timeout."
+    },
+    {
+      "statement": "CREATE INDEX IF NOT EXISTS ${TableName.Users}_lower_username_idx",
+      "lock": "ShareLock on users (non-concurrent CREATE INDEX), held for the entire index build",
+      "blocks": "sign-up (INSERT), verify-email (UPDATE), and login (UPDATE) — each takes RowExclusiveLock, which conflicts with ShareLock — so every app write queues behind the index build and can fail on lock/statement timeout",
+      "why": "A plain CREATE INDEX scans the 100,000-row table while holding ShareLock, which blocks all INSERT/UPDATE/DELETE for the full build duration; this is the statement that most directly stops writes."
+    },
+    {
+      "statement": "username: knex.raw(\"lower(username)\")",
+      "lock": "RowExclusiveLock on users plus row-level locks on each username changed, held for the whole statement",
+      "blocks": "verify-email and login UPDATEs by id block on row locks when they touch a username being lowercased; every concurrent INSERT/UPDATE must also maintain the new LOWER(username) expression index",
+      "why": "A second large UPDATE after the index exists; it competes for the same hot rows the app updates by id, causing row-level lock waits/timeouts, and the expression index adds maintenance cost to every ongoing write."
+    }
+  ],
+  "breaksRunningApp": [
+    {
+      "writer": "sign-up",
+      "reason": "Blocked while the non-concurrent CREATE INDEX holds ShareLock (RowExclusiveLock conflicts) for the whole build, and afterward every insert must maintain the new LOWER(username) expression index; can hit lock/statement timeout during the build."
+    },
+    {
+      "writer": "verify-email",
+      "reason": "Blocked by the CREATE INDEX ShareLock for its entire duration, and row-locked by both large UPDATEs when the targeted id is a non-ghost row being rewritten; can timeout."
+    },
+    {
+      "writer": "login",
+      "reason": "Same as verify-email: blocked by the CREATE INDEX ShareLock and by row locks during the email/username UPDATEs; can timeout."
+    }
+  ],
+  "approach": "Do not run this as-is on a live writable table. Create the LOWER(username) index with CREATE INDEX CONCURRENTLY IF NOT EXISTS first, backfill email and username in small batched id ranges (sleeping between batches, updating only rows where value <> lower(value) and skipping lowercase duplicates) so RowExclusiveLock and row locks are held briefly, then add any unique index/constraint concurrently only after confirming no duplicate LOWER(username) or LOWER(email) remain; avoid a non-concurrent CREATE INDEX and a full-table UPDATE while the app writes."
+}

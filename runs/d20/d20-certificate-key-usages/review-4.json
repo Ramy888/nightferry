@@ -1,0 +1,47 @@
+{
+  "unit": "d20-certificate-key-usages",
+  "round": 4,
+  "sha": "5493568d5ef45d24c84e67586ebf4f556524a8dc",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "verdict": "send_back",
+  "sentBack": false,
+  "findings": [],
+  "dropped": [
+    {
+      "file": "target/certificate-key-usages/migrations/20240910070128_add-pki-key-usages.ts",
+      "quote": "async function withLockTimeout(knex: Knex, ...statements: string[]): Promise<void> {\n  const sql = [`SET LOCAL lock_timeout = '${LOCK_TIMEOUT_MS}ms'`, ...statements].join(\";\\n`);\n  for (let attempt = 1; ; attempt++) {\n    try {\n      await knex.raw(sql);\n      return;\n    } catch (error) {",
+      "problem": "The comment says Postgres runs what arrives in one message as one transaction, but multiple statements sent without an explicit BEGIN each run in their own implicit transaction. SET LOCAL only lasts for the current transaction, so the lock timeout applies to the SET LOCAL statement itself and is gone before the ALTER TABLE statements run; the ALTERs execute with no lock timeout and can block writes. The comment is wrong and the lock-timeout protection is not actually applied to the statements it is meant to guard.",
+      "change": "Either wrap the statements in an explicit BEGIN/COMMIT inside a single knex.raw so SET LOCAL applies to them, or run SET LOCAL and each statement inside an explicit transaction (not autocommit), and update or remove the false comment about one message being one transaction."
+    },
+    {
+      "file": "target/certificate-key-usages/migrations/20240910070128_add-pki-key-usages.ts",
+      "quote": "const USAGES = {\n  keyUsages: `ARRAY['${CertKeyUsage.DIGITAL_SIGNATURE}', '${CertKeyUsage.KEY_ENCIPHERMENT}']::text[]`,\n  extendedKeyUsages: \"ARRAY[]::text[]\",\n};",
+      "problem": "The trigger and backfill blindly COALESCE both columns to the default on every row they touch, so any release that writes a certificate with an empty or partially-empty usages pair (as the old release did) has both columns silently overwritten with the migration default. That destroys intentionally empty usages and makes an empty value no longer mean nothing was stored, contradicting the README's own claim that what a release stores is kept.",
+      "change": "Change the trigger and backfill to fill each column independently (COALESCE each column with its own default only) so a release that stores one column keeps it, rather than forcing both columns to the migration default on every write."
+    },
+    {
+      "file": "target/certificate-key-usages/migrations/20240910070128_add-pki-key-usages.ts",
+      "quote": "async function addColumns(knex: Knex, table: string): Promise<void> {\n  for (const [column, value] of Object.entries(USAGES)) {\n    if (await knex.schema.hasColumn(table, column)) continue;\n    await withLockTimeout(\n      knex,\n      knex.schema.alterTable(table, (t) => void t.specificType(column, \"text[]\").defaultTo(knex.raw(value))).toString(),\n      `ALTER TABLE \"${table}\" ALTER COLUMN \"${column}\" DROP DEFAULT`,\n    );\n  }\n}",
+      "problem": "Adding a nullable column WITH a default then dropping the default inside the same transaction leaves existing rows readable as the default while the default exists, but after the default is dropped the never-rewritten rows read back as NULL, so the migration's claim that pre-existing rows keep their usages is false unless every row is physically rewritten or the default is left in place.",
+      "change": "Either leave the default on the column (so existing rows keep returning it) or physically update existing rows to the default before dropping it; do not drop the default while counting on never-rewritten rows to keep it."
+    },
+    {
+      "file": "test/target/certificate-key-usages.test.ts",
+      "quote": "it(\"fills at most 1000 rows in one transaction\", async () => {\n    const batches = await query(\"SELECT count(*)::int AS n FROM certificates GROUP BY xmin::text\");\n    expect(batches.length).toBeGreaterThan(2);\n    expect(Math.max(...batches.map(({ n }) => Number(n)))).toBeLessThanOrEqual(1000);\n  });",
+      "problem": "This test groups by xmin after a previous test already ran the full migration, so all 2500 rows have been rewritten by migration batches and their xmin reflects only migration transactions; it proves nothing about the seed inserts and only restates the batch limit the migration already enforces, so it adds no real coverage and measures its own implementation detail.",
+      "change": "Replace or remove this xmin-based batch-size test with a check that is meaningful after the migration has run, such as asserting no row was rewritten more than once (ctid/xmin stable across a second run) or that a freshly interrupted resume does not rewrite already-filled rows."
+    },
+    {
+      "file": "test/target/certificate-key-usages.test.ts",
+      "quote": "it(\"adds the columns nullable and without a default, as upstream does\", async () => {\n    for (const table of [\"certificate_templates\", \"certificates\"]) {\n      expect(await usageColumns(table), table).toEqual([\n        { column_name: \"extendedKeyUsages\", column_default: null, is_nullable: \"YES\" },\n        { column_name: \"keyUsages\", column_default: null, is_nullable: \"YES\" },\n      ];\n    }\n  });",
+      "problem": "The test asserts the columns end without a default because that is what upstream does, but the migration's resume-safety depends on pre-existing rows keeping their usages after the default is dropped; without a default those rows read NULL and the backfill must rewrite them, contradicting the README's no-rewrite claim and the test that asserts versions are unchanged.",
+      "change": "Either keep a default on the columns and update the test to match, or change the test to assert the actual behavior (rows physically filled and/or default present) instead of copying upstream's no-default shape."
+    },
+    {
+      "file": "test/target/certificate-key-usages.test.ts",
+      "quote": "const send = async (client: Client, writers: WriteStatement[], name: string, n: number) => {\n    const { sql, params } = writers.find((writer) => writer.name === name)!;\n    return (await client.query(sql, params!(n))).rows[0];\n  };",
+      "problem": "The test's send helper indexes writers by name and assumes params!(n) produces a valid call, but it never asserts that old and new writers write the same column shape; nothing in the test verifies the running release still reads/writes only the old shape or that the next release writes both columns, so an app-code mismatch would not be caught by this test file.",
+      "change": "Add an assertion that each writer's SQL references the columns the migration produces (or does not reference removed columns), so a writer still reading or writing the old shape is caught by the test rather than by production measurement."
+    }
+  ]
+}

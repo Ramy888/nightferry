@@ -1,0 +1,2598 @@
+{
+  "unit": "d20-certificate-policy-rename",
+  "round": 2,
+  "sha": "d13c94dd568c394890287f73724e687c80fb8c10",
+  "passed": true,
+  "reasons": [],
+  "changedFiles": [
+    "target/certificate-policy-rename/README.md",
+    "target/certificate-policy-rename/contract/20260201000000_drop-certificate-template-names.ts",
+    "target/certificate-policy-rename/migrations/20260112182952_rename-certificate-template-to-certificate-policy.ts",
+    "target/certificate-policy-rename/names.ts",
+    "target/certificate-policy-rename/online.ts",
+    "target/certificate-policy-rename/sync.ts",
+    "test/target/certificate-policy-online.test.ts"
+  ],
+  "commands": [
+    {
+      "command": "npm run typecheck",
+      "passed": true,
+      "failing": [],
+      "output": ""
+    },
+    {
+      "command": "npm test",
+      "passed": true,
+      "failing": [],
+      "output": ""
+    }
+  ],
+  "contracts": [
+    {
+      "file": "target/certificate-policy-rename/contract/20260201000000_drop-certificate-template-names.ts",
+      "drops": []
+    }
+  ],
+  "rewrite": {
+    "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+    "instructions": "Rewrite the zero-downtime rename migration for target/certificate-policy-rename. The old migration renamed pki_certificate_templates_v2 -> pki_certificate_policy and certificateTemplateId -> certificatePolicyId with ACCESS EXCLUSIVE locks, breaking the live writers. The new migration must be purely additive: nothing is renamed or dropped in up(); the old shape and new shape are kept in step by triggers so the running release keeps using pki_certificate_templates_v2 and certificateTemplateId while the next release can use pki_certificate_policy and certificatePolicyId. Writers.ts contains the app SQL (do not imitate or add app code).\n\nFiles to change and the exact work in each:\n\n1. target/certificate-policy-rename/migrations/20260112182952_rename-certificate-template-to-certificate-policy.ts\n   - up(): wrap everything in one transaction.\n     a) Create pki_certificate_policy if missing (same shape as pki_certificate_templates_v2; do NOT use LIKE INCLUDING ALL blindly — see item f below).\n     b) Add certificatePolicyId column to pki_certificate_profiles if missing, same type as certificateTemplateId, nullable.\n     c) Add the project foreign key on pki_certificate_policy ONLY if it does not already exist (query pg_constraint / information_schema first); do not rely on LIKE INCLUDING ALL to create it, because repeated runs duplicate or conflict with generated constraint names.\n     d) Create trigger functions and statement-level or row-level triggers that mirror writes bidirectionally:\n        - On pki_certificate_templates_v2 (INSERT/UPDATE/DELETE): insert/update/delete the matching row in pki_certificate_policy so both tables stay identical.\n        - On pki_certificate_profiles (INSERT/UPDATE): when certificateTemplateId changes/is set, set certificatePolicyId = certificateTemplateId; when certificatePolicyId is set and certificateTemplateId is null, set certificateTemplateId = certificatePolicyId. Keep both columns equal.\n     e) Backfill in the same transaction: INSERT INTO pki_certificate_policy SELECT * FROM pki_certificate_templates_v2 ON CONFLICT DO NOTHING; then UPDATE pki_certificate_profiles SET certificatePolicyId = certificateTemplateId WHERE certificatePolicyId IS NULL AND certificateTemplateId IS NOT NULL.\n     f) Do not rename or drop anything.\n   - down(): wrap in one transaction.\n     a) Before dropping anything, restore the old shape from the new shape: UPDATE pki_certificate_profiles SET certificateTemplateId = certificatePolicyId WHERE certificatePolicyId IS NOT NULL; and INSERT INTO pki_certificate_templates_v2 SELECT * FROM pki_certificate_policy ON CONFLICT DO NOTHING (or equivalent row copy) so a rollback does not discard references written to the new column/table.\n     b) Drop the triggers created by up().\n     c) Drop certificatePolicyId column only after the data is restored.\n     d) Drop pki_certificate_policy table only after data is restored to pki_certificate_templates_v2.\n   - Make every step idempotent (check hasTable/hasColumn/constraint-existence before acting) so a repeated run does not fail.\n\n2. target/certificate-policy-rename/online.ts\n   - This module owns the backfill list table and fillListed logic.\n   - Fix the interrupted-run gap: when the list table already exists, do not return early. Instead insert ids from the current source query that are not already present in the list table, so rows written by the running app while the plug was pulled are enqueued on resume.\n   - Capture the profile NULL list from current rows on every run (SELECT id FROM pki_certificate_profiles WHERE certificatePolicyId IS NULL) right before filling, not after the foreign key is added, so profiles written after the snapshot are still listed and filled.\n\n3. target/certificate-policy-rename/sync.ts\n   - Remove or correct the comment that references a \"pki_certificate_profiles_updatedAt\" trigger this migration does not create; no trigger ordering dependency on a non-existent trigger may remain.\n\n4. target/certificate-policy-rename/contract/20260201000000_drop-certificate-template-names.ts\n   - up(): before dropping certificateTemplateId, run UPDATE pki_certificate_profiles SET certificateTemplateId = certificatePolicyId WHERE certificatePolicyId IS NOT NULL so the pre-migration state remains reconstructable from the new column. Then drop certificateTemplateId and (if intended by the contract) pki_certificate_templates_v2.\n   - down(): reverse safely — re-add certificateTemplateId if missing, copy certificatePolicyId into it, recreate the table if missing — without renaming or dropping the new objects in a way that loses data.\n   - Check constraint existence before adding any FK on pki_certificate_policy (same idempotent pattern as the online migration).\n\n5. test/target/certificate-policy-online.test.ts\n   - Fix the interruption test: while the plug is pulled, insert a template row using the old writers (old table name). After the resumed run completes, assert that row is present in pki_certificate_policy. This proves the list table is rebuilt/enriched on resume and the trigger catches interrupt-time writes.\n\nMeasured problems these changes solve:\n- 42P01 undefined table / 42703 undefined column failures during and after up() are eliminated because the old table and column still exist and remain populated by triggers.\n- 40P01 deadlocks are reduced because up() no longer holds ACCESS EXCLUSIVE via RENAME TABLE / RENAME COLUMN; it only takes short ROW EXCLUSIVE locks for inserts/updates plus brief SHARE ROW EXCLUSIVE/ACCESS SHARE for trigger creation.\n- The 1008 ms pki_certificate_profiles / pki_certificate_templates_v2 write blocking bound is met because no long-running exclusive metadata lock sits in front of the app's constant inserts/updates.\n- The \"destroyed\" measurements (column/table gone) no longer happen in up(); down() only destroys after restoring data.\n- Repeated/interrupted runs no longer skip backfilled rows, duplicate constraints, or lose data on rollback.\n\nWrite the actual TypeScript/SQL files. Do not add app code or writer imitations. Call me back only when the files are written.",
+    "summary": "The migration is rewritten, and all seven points from the round 1 review are dealt with. `npm run typecheck` passes and so does `npm test` (1,200 tests). I haven't re-run the load measurement, so the 250 ms bound is unconfirmed. I also didn't run coverage or SonarQube, as those commands weren't allowed.\n\n**What changed for each review point**\n- **Interrupted runs:** every run now looks again for templates and profiles without a copy, and adds them to the backfill list. If it finds any, the backfill starts again from the top and skips rows already done.\n- **Profile list:** it is now taken right before filling, and the foreign key is added afterwards.\n- **Rollback:** `down` first copies anything held only under the new names back to the old ones.\n- **Contract `up`:** it does the same copy before dropping the old table and column.\n- **Contract `down`:** it now rebuilds the old names from the new ones instead of throwing an error.\n- **Foreign key on the policies table:** it was already checked in `pg_constraint` before being added. A new test confirms repeated runs add each constraint only once.\n- **Trigger comment:** the `updatedAt` trigger it mentions does exist, but the base migration creates it. The comment now says so.\n- **Interruption test:** it now checks a template written by the old release during the interruption. It also checks one the triggers never saw, which only the rebuilt list can catch.\n\nI also added a check you didn't ask for: `down` and the contract refuse to drop anything if the names that should stay are missing.\n\n**Where I didn't follow the plan**\n- **No single transaction:** your rules require batches, short lock timeouts and separate validation, so each step commits on its own and can be repeated.\n- **Table name:** I kept `pki_certificate_policies`, because the writers and target use it, not `pki_certificate_policy`.\n- **New file:** the shared steps are in `names.ts`, because the contract's `down` is the migration run the other way round.\n\n**For the reviewer**\n- **Replaced assertion:** one existing test expected the contract's `down` to fail with \"backup\". The plan asks for a working `down`, so new tests of the rebuild replace that assertion.\n- **Unbatched copy-back:** the copy back to the old names is not batched. It only touches rows that are out of step, normally none.\n- **Remaining deadlock:** renaming a policy at the same moment as a profile is created for it can still deadlock (40P01). This was already so in round 1 and is in the README; the measured writers don't rename policies.",
+    "seconds": 323.903
+  },
+  "judged": {
+    "target": "certificate-policy-rename",
+    "sha": "d13c94dd568c394890287f73724e687c80fb8c10",
+    "rows": 100000,
+    "verdict": "safe",
+    "reasons": [],
+    "blockedMs": 11.485082999999577,
+    "boundMs": 250,
+    "runs": [
+      {
+        "durationMs": 8911.916959,
+        "baselineMaxMs": 4.222707999999955,
+        "longestBlockedWriteMs": 17.398167000001195,
+        "writers": {
+          "create-policy": {
+            "attempts": 1502,
+            "successes": 1502,
+            "errors": {},
+            "maxMs": 7.288583000000017,
+            "p50Ms": 0.22479199999997945,
+            "p99Ms": 1.8892919999998412
+          },
+          "update-policy": {
+            "attempts": 1504,
+            "successes": 1504,
+            "errors": {},
+            "maxMs": 6.443583000000217,
+            "p50Ms": 0.2148750000005748,
+            "p99Ms": 1.78558300000077
+          },
+          "create-profile": {
+            "attempts": 1499,
+            "successes": 1499,
+            "errors": {},
+            "maxMs": 17.37616700000035,
+            "p50Ms": 0.21958400000039546,
+            "p99Ms": 2.8464160000003176
+          },
+          "update-profile": {
+            "attempts": 1500,
+            "successes": 1500,
+            "errors": {},
+            "maxMs": 17.398167000001195,
+            "p50Ms": 0.20370899999943504,
+            "p99Ms": 2.0380000000004657
+          }
+        },
+        "locks": {
+          "pki_certificate_profiles": {
+            "mode": "AccessExclusiveLock",
+            "maxWaitMs": 0.279
+          }
+        },
+        "rewrittenTables": [],
+        "writerErrors": {},
+        "overlap": {
+          "old:create-policy": {
+            "attempts": 429,
+            "successes": 429,
+            "errors": {},
+            "maxMs": 2.8325000000004366,
+            "p50Ms": 0.8774580000008427,
+            "p99Ms": 2.1367499999996653
+          },
+          "old:update-policy": {
+            "attempts": 429,
+            "successes": 429,
+            "errors": {},
+            "maxMs": 3.934709000001021,
+            "p50Ms": 0.8690000000005966,
+            "p99Ms": 2.186541999999463
+          },
+          "old:create-profile": {
+            "attempts": 429,
+            "successes": 429,
+            "errors": {},
+            "maxMs": 3.4089999999996508,
+            "p50Ms": 0.8753749999996217,
+            "p99Ms": 2.1612910000003467
+          },
+          "old:update-profile": {
+            "attempts": 429,
+            "successes": 429,
+            "errors": {},
+            "maxMs": 5.485124999999243,
+            "p50Ms": 0.9275839999991149,
+            "p99Ms": 2.1507499999988795
+          },
+          "new:create-policy": {
+            "attempts": 427,
+            "successes": 427,
+            "errors": {},
+            "maxMs": 6.09729200000038,
+            "p50Ms": 0.8762079999996786,
+            "p99Ms": 2.0846249999995052
+          },
+          "new:update-policy": {
+            "attempts": 427,
+            "successes": 427,
+            "errors": {},
+            "maxMs": 6.126916999999594,
+            "p50Ms": 0.8827500000006694,
+            "p99Ms": 2.167583000000377
+          },
+          "new:create-profile": {
+            "attempts": 430,
+            "successes": 430,
+            "errors": {},
+            "maxMs": 3.3229579999988346,
+            "p50Ms": 0.8743340000000899,
+            "p99Ms": 2.1183750000000146
+          },
+          "new:update-profile": {
+            "attempts": 429,
+            "successes": 429,
+            "errors": {},
+            "maxMs": 2.9692079999986163,
+            "p50Ms": 0.8802909999994881,
+            "p99Ms": 2.1435829999991256
+          }
+        },
+        "agree": [
+          {
+            "name": "the first 1,000 rows seeded into pki_certificate_policies are still there",
+            "count": 0
+          },
+          {
+            "name": "every certificatePolicyId in pki_certificate_profiles exists in pki_certificate_policies",
+            "count": 0
+          },
+          {
+            "name": "every profile has a policy of its own project",
+            "count": 0
+          },
+          {
+            "name": "a profile that nobody changed keeps its policy",
+            "count": 0
+          }
+        ],
+        "lostWrites": [],
+        "rows": {
+          "certificate_authorities": 40,
+          "pki_acme_enrollment_configs": 100,
+          "pki_api_enrollment_configs": 100,
+          "pki_certificate_profiles": 102646,
+          "pki_certificate_templates_v2": 102646,
+          "pki_est_enrollment_configs": 100,
+          "projects": 20
+        },
+        "schema": {
+          "certificate_authorities": {
+            "oid": 341979,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              },
+              "projectId": {
+                "number": 2,
+                "type": "character varying(36)",
+                "nullable": false,
+                "default": null
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"projectId\") REFERENCES projects(id) ON DELETE CASCADE",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "certificate_policies_to_copy": {
+            "oid": 844644,
+            "columns": {
+              "n": {
+                "number": 1,
+                "type": "bigint",
+                "nullable": false,
+                "default": "identity"
+              },
+              "id": {
+                "number": 2,
+                "type": "uuid",
+                "nullable": false,
+                "default": null
+              },
+              "done": {
+                "number": 3,
+                "type": "boolean",
+                "nullable": false,
+                "default": "false"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (n)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (n)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "certificate_profiles_to_fill": {
+            "oid": 844660,
+            "columns": {
+              "n": {
+                "number": 1,
+                "type": "bigint",
+                "nullable": false,
+                "default": "identity"
+              },
+              "id": {
+                "number": 2,
+                "type": "uuid",
+                "nullable": false,
+                "default": null
+              },
+              "done": {
+                "number": 3,
+                "type": "boolean",
+                "nullable": false,
+                "default": "false"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (n)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (n)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "nightferry_backfill": {
+            "oid": 844650,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "text",
+                "nullable": false,
+                "default": null
+              },
+              "table_name": {
+                "number": 2,
+                "type": "text",
+                "nullable": true,
+                "default": null
+              },
+              "plan_hash": {
+                "number": 3,
+                "type": "text",
+                "nullable": true,
+                "default": null
+              },
+              "last_key": {
+                "number": 4,
+                "type": "text",
+                "nullable": true,
+                "default": null
+              },
+              "end_key": {
+                "number": 5,
+                "type": "text",
+                "nullable": true,
+                "default": null
+              },
+              "batches": {
+                "number": 6,
+                "type": "integer",
+                "nullable": false,
+                "default": "0"
+              },
+              "rows": {
+                "number": 7,
+                "type": "bigint",
+                "nullable": false,
+                "default": "0"
+              },
+              "finished_at": {
+                "number": 8,
+                "type": "timestamp with time zone",
+                "nullable": true,
+                "default": null
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "pki_acme_enrollment_configs": {
+            "oid": 342002,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "pki_api_enrollment_configs": {
+            "oid": 341996,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "pki_certificate_policies": {
+            "oid": 844614,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              },
+              "projectId": {
+                "number": 2,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "name": {
+                "number": 3,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "description": {
+                "number": 4,
+                "type": "character varying(255)",
+                "nullable": true,
+                "default": null
+              },
+              "subject": {
+                "number": 5,
+                "type": "jsonb",
+                "nullable": true,
+                "default": null
+              },
+              "sans": {
+                "number": 6,
+                "type": "jsonb",
+                "nullable": true,
+                "default": null
+              },
+              "keyUsages": {
+                "number": 7,
+                "type": "jsonb",
+                "nullable": true,
+                "default": null
+              },
+              "extendedKeyUsages": {
+                "number": 8,
+                "type": "jsonb",
+                "nullable": true,
+                "default": null
+              },
+              "algorithms": {
+                "number": 9,
+                "type": "jsonb",
+                "nullable": true,
+                "default": null
+              },
+              "validity": {
+                "number": 10,
+                "type": "jsonb",
+                "nullable": true,
+                "default": null
+              },
+              "createdAt": {
+                "number": 11,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "updatedAt": {
+                "number": 12,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              },
+              {
+                "definition": "btree (name, \"projectId\")",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              },
+              {
+                "kind": "unique constraint",
+                "definition": "UNIQUE (name, \"projectId\")",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"projectId\") REFERENCES projects(id) ON DELETE CASCADE",
+                "validated": true
+              }
+            ],
+            "triggers": [
+              {
+                "definition": "BEFORE UPDATE ON public.pki_certificate_policies FOR EACH ROW EXECUTE FUNCTION on_update_timestamp()",
+                "enabled": true
+              },
+              {
+                "definition": "BEFORE DELETE OR UPDATE ON public.pki_certificate_policies FOR EACH STATEMENT EXECUTE FUNCTION certificate_policies_take_turns()",
+                "enabled": true
+              },
+              {
+                "definition": "AFTER INSERT OR DELETE OR UPDATE ON public.pki_certificate_policies FOR EACH ROW EXECUTE FUNCTION certificate_policies_to_templates()",
+                "enabled": true
+              }
+            ]
+          },
+          "pki_certificate_profiles": {
+            "oid": 342027,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              },
+              "projectId": {
+                "number": 2,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "caId": {
+                "number": 3,
+                "type": "uuid",
+                "nullable": true,
+                "default": null
+              },
+              "certificateTemplateId": {
+                "number": 4,
+                "type": "uuid",
+                "nullable": false,
+                "default": null
+              },
+              "slug": {
+                "number": 5,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "description": {
+                "number": 6,
+                "type": "character varying(255)",
+                "nullable": true,
+                "default": null
+              },
+              "enrollmentType": {
+                "number": 7,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "estConfigId": {
+                "number": 8,
+                "type": "uuid",
+                "nullable": true,
+                "default": null
+              },
+              "apiConfigId": {
+                "number": 9,
+                "type": "uuid",
+                "nullable": true,
+                "default": null
+              },
+              "createdAt": {
+                "number": 10,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "updatedAt": {
+                "number": 11,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "acmeConfigId": {
+                "number": 12,
+                "type": "uuid",
+                "nullable": true,
+                "default": null
+              },
+              "issuerType": {
+                "number": 13,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": "'ca'::character varying"
+              },
+              "externalConfigs": {
+                "number": 14,
+                "type": "text",
+                "nullable": true,
+                "default": null
+              },
+              "certificatePolicyId": {
+                "number": 15,
+                "type": "uuid",
+                "nullable": false,
+                "default": null
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              },
+              {
+                "definition": "btree (slug, \"projectId\")",
+                "unique": true,
+                "valid": true
+              },
+              {
+                "definition": "btree (\"acmeConfigId\")",
+                "unique": false,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "check",
+                "definition": "CHECK (((\"enrollmentType\")::text = ANY ((ARRAY['api'::character varying, 'est'::character varying, 'acme'::character varying])::text[])))",
+                "validated": true
+              },
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"projectId\") REFERENCES projects(id) ON DELETE CASCADE",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"caId\") REFERENCES certificate_authorities(id)",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"certificateTemplateId\") REFERENCES pki_certificate_templates_v2(id)",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"estConfigId\") REFERENCES pki_est_enrollment_configs(id) ON DELETE SET NULL",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"apiConfigId\") REFERENCES pki_api_enrollment_configs(id) ON DELETE SET NULL",
+                "validated": true
+              },
+              {
+                "kind": "unique constraint",
+                "definition": "UNIQUE (slug, \"projectId\")",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"acmeConfigId\") REFERENCES pki_acme_enrollment_configs(id) ON DELETE SET NULL",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"certificatePolicyId\") REFERENCES pki_certificate_policies(id)",
+                "validated": true
+              }
+            ],
+            "triggers": [
+              {
+                "definition": "BEFORE UPDATE ON public.pki_certificate_profiles FOR EACH ROW EXECUTE FUNCTION on_update_timestamp()",
+                "enabled": true
+              },
+              {
+                "definition": "BEFORE INSERT OR UPDATE ON public.pki_certificate_profiles FOR EACH ROW EXECUTE FUNCTION certificate_profiles_policy()",
+                "enabled": true
+              }
+            ]
+          },
+          "pki_certificate_templates_v2": {
+            "oid": 342008,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              },
+              "projectId": {
+                "number": 2,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "name": {
+                "number": 3,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "description": {
+                "number": 4,
+                "type": "character varying(255)",
+                "nullable": true,
+                "default": null
+              },
+              "subject": {
+                "number": 5,
+                "type": "jsonb",
+                "nullable": true,
+                "default": null
+              },
+              "sans": {
+                "number": 6,
+                "type": "jsonb",
+                "nullable": true,
+                "default": null
+              },
+              "keyUsages": {
+                "number": 7,
+                "type": "jsonb",
+                "nullable": true,
+                "default": null
+              },
+              "extendedKeyUsages": {
+                "number": 8,
+                "type": "jsonb",
+                "nullable": true,
+                "default": null
+              },
+              "algorithms": {
+                "number": 9,
+                "type": "jsonb",
+                "nullable": true,
+                "default": null
+              },
+              "validity": {
+                "number": 10,
+                "type": "jsonb",
+                "nullable": true,
+                "default": null
+              },
+              "createdAt": {
+                "number": 11,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "updatedAt": {
+                "number": 12,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              },
+              {
+                "definition": "btree (name, \"projectId\")",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"projectId\") REFERENCES projects(id) ON DELETE CASCADE",
+                "validated": true
+              },
+              {
+                "kind": "unique constraint",
+                "definition": "UNIQUE (name, \"projectId\")",
+                "validated": true
+              }
+            ],
+            "triggers": [
+              {
+                "definition": "BEFORE UPDATE ON public.pki_certificate_templates_v2 FOR EACH ROW EXECUTE FUNCTION on_update_timestamp()",
+                "enabled": true
+              },
+              {
+                "definition": "BEFORE DELETE OR UPDATE ON public.pki_certificate_templates_v2 FOR EACH STATEMENT EXECUTE FUNCTION certificate_policies_take_turns()",
+                "enabled": true
+              },
+              {
+                "definition": "AFTER INSERT OR DELETE OR UPDATE ON public.pki_certificate_templates_v2 FOR EACH ROW EXECUTE FUNCTION certificate_templates_to_policies()",
+                "enabled": true
+              }
+            ]
+          },
+          "pki_est_enrollment_configs": {
+            "oid": 341990,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "projects": {
+            "oid": 341974,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "character varying(36)",
+                "nullable": false,
+                "default": null
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          }
+        },
+        "outcome": {
+          "status": "completed"
+        },
+        "inserted": {
+          "pki_certificate_templates_v2": 1931,
+          "pki_certificate_profiles": 2358,
+          "pki_certificate_policies": 427
+        }
+      },
+      {
+        "durationMs": 8881.748791000002,
+        "baselineMaxMs": 2.541749999998501,
+        "longestBlockedWriteMs": 11.485082999999577,
+        "writers": {
+          "create-policy": {
+            "attempts": 1501,
+            "successes": 1501,
+            "errors": {},
+            "maxMs": 2.888834000001225,
+            "p50Ms": 0.2773330000018177,
+            "p99Ms": 1.174749999998312
+          },
+          "update-policy": {
+            "attempts": 1505,
+            "successes": 1505,
+            "errors": {},
+            "maxMs": 2.8941670000021986,
+            "p50Ms": 0.25649999999950523,
+            "p99Ms": 1.138915999999881
+          },
+          "create-profile": {
+            "attempts": 1502,
+            "successes": 1502,
+            "errors": {},
+            "maxMs": 11.485082999999577,
+            "p50Ms": 0.27300000000104774,
+            "p99Ms": 1.1401660000010452
+          },
+          "update-profile": {
+            "attempts": 1507,
+            "successes": 1507,
+            "errors": {},
+            "maxMs": 11.451875000002474,
+            "p50Ms": 0.22054099999877508,
+            "p99Ms": 1.0222910000011325
+          }
+        },
+        "locks": {},
+        "rewrittenTables": [],
+        "writerErrors": {},
+        "overlap": {
+          "old:create-policy": {
+            "attempts": 443,
+            "successes": 443,
+            "errors": {},
+            "maxMs": 5.483334000000468,
+            "p50Ms": 0.7415000000000873,
+            "p99Ms": 1.7597499999974389
+          },
+          "old:update-policy": {
+            "attempts": 442,
+            "successes": 442,
+            "errors": {},
+            "maxMs": 5.542499999999563,
+            "p50Ms": 0.7642500000001746,
+            "p99Ms": 1.7909590000017488
+          },
+          "old:create-profile": {
+            "attempts": 443,
+            "successes": 443,
+            "errors": {},
+            "maxMs": 5.3414580000026035,
+            "p50Ms": 0.746833000001061,
+            "p99Ms": 1.7269169999999576
+          },
+          "old:update-profile": {
+            "attempts": 443,
+            "successes": 443,
+            "errors": {},
+            "maxMs": 5.725833999997121,
+            "p50Ms": 0.7307499999988067,
+            "p99Ms": 1.7962090000000899
+          },
+          "new:create-policy": {
+            "attempts": 443,
+            "successes": 443,
+            "errors": {},
+            "maxMs": 5.730500000001484,
+            "p50Ms": 0.7413750000014261,
+            "p99Ms": 1.6017920000012964
+          },
+          "new:update-policy": {
+            "attempts": 443,
+            "successes": 443,
+            "errors": {},
+            "maxMs": 5.459542000000511,
+            "p50Ms": 0.7491249999984575,
+            "p99Ms": 1.7814160000016273
+          },
+          "new:create-profile": {
+            "attempts": 443,
+            "successes": 443,
+            "errors": {},
+            "maxMs": 5.763958999999886,
+            "p50Ms": 0.7341249999990396,
+            "p99Ms": 1.7086249999993015
+          },
+          "new:update-profile": {
+            "attempts": 443,
+            "successes": 443,
+            "errors": {},
+            "maxMs": 5.477291999999579,
+            "p50Ms": 0.7420830000010028,
+            "p99Ms": 1.848041999997804
+          }
+        },
+        "agree": [
+          {
+            "name": "the first 1,000 rows seeded into pki_certificate_policies are still there",
+            "count": 0
+          },
+          {
+            "name": "every certificatePolicyId in pki_certificate_profiles exists in pki_certificate_policies",
+            "count": 0
+          },
+          {
+            "name": "every profile has a policy of its own project",
+            "count": 0
+          },
+          {
+            "name": "a profile that nobody changed keeps its policy",
+            "count": 0
+          }
+        ],
+        "lostWrites": [],
+        "rows": {
+          "certificate_authorities": 40,
+          "pki_acme_enrollment_configs": 100,
+          "pki_api_enrollment_configs": 100,
+          "pki_certificate_profiles": 102688,
+          "pki_certificate_templates_v2": 102687,
+          "pki_est_enrollment_configs": 100,
+          "projects": 20
+        },
+        "schema": {
+          "certificate_authorities": {
+            "oid": 341979,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              },
+              "projectId": {
+                "number": 2,
+                "type": "character varying(36)",
+                "nullable": false,
+                "default": null
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"projectId\") REFERENCES projects(id) ON DELETE CASCADE",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "certificate_policies_to_copy": {
+            "oid": 844703,
+            "columns": {
+              "n": {
+                "number": 1,
+                "type": "bigint",
+                "nullable": false,
+                "default": "identity"
+              },
+              "id": {
+                "number": 2,
+                "type": "uuid",
+                "nullable": false,
+                "default": null
+              },
+              "done": {
+                "number": 3,
+                "type": "boolean",
+                "nullable": false,
+                "default": "false"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (n)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (n)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "certificate_profiles_to_fill": {
+            "oid": 844719,
+            "columns": {
+              "n": {
+                "number": 1,
+                "type": "bigint",
+                "nullable": false,
+                "default": "identity"
+              },
+              "id": {
+                "number": 2,
+                "type": "uuid",
+                "nullable": false,
+                "default": null
+              },
+              "done": {
+                "number": 3,
+                "type": "boolean",
+                "nullable": false,
+                "default": "false"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (n)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (n)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "nightferry_backfill": {
+            "oid": 844709,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "text",
+                "nullable": false,
+                "default": null
+              },
+              "table_name": {
+                "number": 2,
+                "type": "text",
+                "nullable": true,
+                "default": null
+              },
+              "plan_hash": {
+                "number": 3,
+                "type": "text",
+                "nullable": true,
+                "default": null
+              },
+              "last_key": {
+                "number": 4,
+                "type": "text",
+                "nullable": true,
+                "default": null
+              },
+              "end_key": {
+                "number": 5,
+                "type": "text",
+                "nullable": true,
+                "default": null
+              },
+              "batches": {
+                "number": 6,
+                "type": "integer",
+                "nullable": false,
+                "default": "0"
+              },
+              "rows": {
+                "number": 7,
+                "type": "bigint",
+                "nullable": false,
+                "default": "0"
+              },
+              "finished_at": {
+                "number": 8,
+                "type": "timestamp with time zone",
+                "nullable": true,
+                "default": null
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "pki_acme_enrollment_configs": {
+            "oid": 342002,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "pki_api_enrollment_configs": {
+            "oid": 341996,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "pki_certificate_policies": {
+            "oid": 844673,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              },
+              "projectId": {
+                "number": 2,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "name": {
+                "number": 3,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "description": {
+                "number": 4,
+                "type": "character varying(255)",
+                "nullable": true,
+                "default": null
+              },
+              "subject": {
+                "number": 5,
+                "type": "jsonb",
+                "nullable": true,
+                "default": null
+              },
+              "sans": {
+                "number": 6,
+                "type": "jsonb",
+                "nullable": true,
+                "default": null
+              },
+              "keyUsages": {
+                "number": 7,
+                "type": "jsonb",
+                "nullable": true,
+                "default": null
+              },
+              "extendedKeyUsages": {
+                "number": 8,
+                "type": "jsonb",
+                "nullable": true,
+                "default": null
+              },
+              "algorithms": {
+                "number": 9,
+                "type": "jsonb",
+                "nullable": true,
+                "default": null
+              },
+              "validity": {
+                "number": 10,
+                "type": "jsonb",
+                "nullable": true,
+                "default": null
+              },
+              "createdAt": {
+                "number": 11,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "updatedAt": {
+                "number": 12,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              },
+              {
+                "definition": "btree (name, \"projectId\")",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              },
+              {
+                "kind": "unique constraint",
+                "definition": "UNIQUE (name, \"projectId\")",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"projectId\") REFERENCES projects(id) ON DELETE CASCADE",
+                "validated": true
+              }
+            ],
+            "triggers": [
+              {
+                "definition": "BEFORE UPDATE ON public.pki_certificate_policies FOR EACH ROW EXECUTE FUNCTION on_update_timestamp()",
+                "enabled": true
+              },
+              {
+                "definition": "BEFORE DELETE OR UPDATE ON public.pki_certificate_policies FOR EACH STATEMENT EXECUTE FUNCTION certificate_policies_take_turns()",
+                "enabled": true
+              },
+              {
+                "definition": "AFTER INSERT OR DELETE OR UPDATE ON public.pki_certificate_policies FOR EACH ROW EXECUTE FUNCTION certificate_policies_to_templates()",
+                "enabled": true
+              }
+            ]
+          },
+          "pki_certificate_profiles": {
+            "oid": 342027,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              },
+              "projectId": {
+                "number": 2,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "caId": {
+                "number": 3,
+                "type": "uuid",
+                "nullable": true,
+                "default": null
+              },
+              "certificateTemplateId": {
+                "number": 4,
+                "type": "uuid",
+                "nullable": false,
+                "default": null
+              },
+              "slug": {
+                "number": 5,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "description": {
+                "number": 6,
+                "type": "character varying(255)",
+                "nullable": true,
+                "default": null
+              },
+              "enrollmentType": {
+                "number": 7,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "estConfigId": {
+                "number": 8,
+                "type": "uuid",
+                "nullable": true,
+                "default": null
+              },
+              "apiConfigId": {
+                "number": 9,
+                "type": "uuid",
+                "nullable": true,
+                "default": null
+              },
+              "createdAt": {
+                "number": 10,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "updatedAt": {
+                "number": 11,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "acmeConfigId": {
+                "number": 12,
+                "type": "uuid",
+                "nullable": true,
+                "default": null
+              },
+              "issuerType": {
+                "number": 13,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": "'ca'::character varying"
+              },
+              "externalConfigs": {
+                "number": 14,
+                "type": "text",
+                "nullable": true,
+                "default": null
+              },
+              "certificatePolicyId": {
+                "number": 15,
+                "type": "uuid",
+                "nullable": false,
+                "default": null
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              },
+              {
+                "definition": "btree (slug, \"projectId\")",
+                "unique": true,
+                "valid": true
+              },
+              {
+                "definition": "btree (\"acmeConfigId\")",
+                "unique": false,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "check",
+                "definition": "CHECK (((\"enrollmentType\")::text = ANY ((ARRAY['api'::character varying, 'est'::character varying, 'acme'::character varying])::text[])))",
+                "validated": true
+              },
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"projectId\") REFERENCES projects(id) ON DELETE CASCADE",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"caId\") REFERENCES certificate_authorities(id)",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"certificateTemplateId\") REFERENCES pki_certificate_templates_v2(id)",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"estConfigId\") REFERENCES pki_est_enrollment_configs(id) ON DELETE SET NULL",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"apiConfigId\") REFERENCES pki_api_enrollment_configs(id) ON DELETE SET NULL",
+                "validated": true
+              },
+              {
+                "kind": "unique constraint",
+                "definition": "UNIQUE (slug, \"projectId\")",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"acmeConfigId\") REFERENCES pki_acme_enrollment_configs(id) ON DELETE SET NULL",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"certificatePolicyId\") REFERENCES pki_certificate_policies(id)",
+                "validated": true
+              }
+            ],
+            "triggers": [
+              {
+                "definition": "BEFORE UPDATE ON public.pki_certificate_profiles FOR EACH ROW EXECUTE FUNCTION on_update_timestamp()",
+                "enabled": true
+              },
+              {
+                "definition": "BEFORE INSERT OR UPDATE ON public.pki_certificate_profiles FOR EACH ROW EXECUTE FUNCTION certificate_profiles_policy()",
+                "enabled": true
+              }
+            ]
+          },
+          "pki_certificate_templates_v2": {
+            "oid": 342008,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              },
+              "projectId": {
+                "number": 2,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "name": {
+                "number": 3,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "description": {
+                "number": 4,
+                "type": "character varying(255)",
+                "nullable": true,
+                "default": null
+              },
+              "subject": {
+                "number": 5,
+                "type": "jsonb",
+                "nullable": true,
+                "default": null
+              },
+              "sans": {
+                "number": 6,
+                "type": "jsonb",
+                "nullable": true,
+                "default": null
+              },
+              "keyUsages": {
+                "number": 7,
+                "type": "jsonb",
+                "nullable": true,
+                "default": null
+              },
+              "extendedKeyUsages": {
+                "number": 8,
+                "type": "jsonb",
+                "nullable": true,
+                "default": null
+              },
+              "algorithms": {
+                "number": 9,
+                "type": "jsonb",
+                "nullable": true,
+                "default": null
+              },
+              "validity": {
+                "number": 10,
+                "type": "jsonb",
+                "nullable": true,
+                "default": null
+              },
+              "createdAt": {
+                "number": 11,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "updatedAt": {
+                "number": 12,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              },
+              {
+                "definition": "btree (name, \"projectId\")",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"projectId\") REFERENCES projects(id) ON DELETE CASCADE",
+                "validated": true
+              },
+              {
+                "kind": "unique constraint",
+                "definition": "UNIQUE (name, \"projectId\")",
+                "validated": true
+              }
+            ],
+            "triggers": [
+              {
+                "definition": "BEFORE UPDATE ON public.pki_certificate_templates_v2 FOR EACH ROW EXECUTE FUNCTION on_update_timestamp()",
+                "enabled": true
+              },
+              {
+                "definition": "BEFORE DELETE OR UPDATE ON public.pki_certificate_templates_v2 FOR EACH STATEMENT EXECUTE FUNCTION certificate_policies_take_turns()",
+                "enabled": true
+              },
+              {
+                "definition": "AFTER INSERT OR DELETE OR UPDATE ON public.pki_certificate_templates_v2 FOR EACH ROW EXECUTE FUNCTION certificate_templates_to_policies()",
+                "enabled": true
+              }
+            ]
+          },
+          "pki_est_enrollment_configs": {
+            "oid": 341990,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "projects": {
+            "oid": 341974,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "character varying(36)",
+                "nullable": false,
+                "default": null
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          }
+        },
+        "outcome": {
+          "status": "completed"
+        },
+        "inserted": {
+          "pki_certificate_templates_v2": 1944,
+          "pki_certificate_profiles": 2388,
+          "pki_certificate_policies": 443
+        }
+      },
+      {
+        "durationMs": 8931.831083000005,
+        "baselineMaxMs": 2.617708000001585,
+        "longestBlockedWriteMs": 8.061874999999418,
+        "writers": {
+          "create-policy": {
+            "attempts": 1514,
+            "successes": 1514,
+            "errors": {},
+            "maxMs": 2.390958000003593,
+            "p50Ms": 0.27312499999970896,
+            "p99Ms": 1.1767909999980475
+          },
+          "update-policy": {
+            "attempts": 1516,
+            "successes": 1516,
+            "errors": {},
+            "maxMs": 2.382999999994354,
+            "p50Ms": 0.2590840000048047,
+            "p99Ms": 1.1314589999965392
+          },
+          "create-profile": {
+            "attempts": 1514,
+            "successes": 1514,
+            "errors": {},
+            "maxMs": 8.010207999999693,
+            "p50Ms": 0.2720830000034766,
+            "p99Ms": 1.1503750000010768
+          },
+          "update-profile": {
+            "attempts": 1520,
+            "successes": 1520,
+            "errors": {},
+            "maxMs": 8.061874999999418,
+            "p50Ms": 0.20812499999738066,
+            "p99Ms": 0.962374999999156
+          }
+        },
+        "locks": {},
+        "rewrittenTables": [],
+        "writerErrors": {},
+        "overlap": {
+          "old:create-policy": {
+            "attempts": 436,
+            "successes": 436,
+            "errors": {},
+            "maxMs": 12.856291000003694,
+            "p50Ms": 0.8234169999996084,
+            "p99Ms": 2.0366250000006403
+          },
+          "old:update-policy": {
+            "attempts": 436,
+            "successes": 436,
+            "errors": {},
+            "maxMs": 12.680790999998862,
+            "p50Ms": 0.8374170000024606,
+            "p99Ms": 2.720540999995137
+          },
+          "old:create-profile": {
+            "attempts": 436,
+            "successes": 436,
+            "errors": {},
+            "maxMs": 13.016666999996232,
+            "p50Ms": 0.8162090000041644,
+            "p99Ms": 2.0567079999964335
+          },
+          "old:update-profile": {
+            "attempts": 436,
+            "successes": 436,
+            "errors": {},
+            "maxMs": 12.632208999995783,
+            "p50Ms": 0.8485409999993863,
+            "p99Ms": 2.0230000000010477
+          },
+          "new:create-policy": {
+            "attempts": 436,
+            "successes": 436,
+            "errors": {},
+            "maxMs": 12.759333999994851,
+            "p50Ms": 0.8204589999950258,
+            "p99Ms": 2.2499170000010054
+          },
+          "new:update-policy": {
+            "attempts": 435,
+            "successes": 435,
+            "errors": {},
+            "maxMs": 13.874209000001429,
+            "p50Ms": 0.8339170000035665,
+            "p99Ms": 2.35566700000345
+          },
+          "new:create-profile": {
+            "attempts": 436,
+            "successes": 436,
+            "errors": {},
+            "maxMs": 12.867707999997947,
+            "p50Ms": 0.8125,
+            "p99Ms": 2.225125000004482
+          },
+          "new:update-profile": {
+            "attempts": 437,
+            "successes": 437,
+            "errors": {},
+            "maxMs": 12.549665999998979,
+            "p50Ms": 0.8085419999988517,
+            "p99Ms": 2.1236659999995027
+          }
+        },
+        "agree": [
+          {
+            "name": "the first 1,000 rows seeded into pki_certificate_policies are still there",
+            "count": 0
+          },
+          {
+            "name": "every certificatePolicyId in pki_certificate_profiles exists in pki_certificate_policies",
+            "count": 0
+          },
+          {
+            "name": "every profile has a policy of its own project",
+            "count": 0
+          },
+          {
+            "name": "a profile that nobody changed keeps its policy",
+            "count": 0
+          }
+        ],
+        "lostWrites": [],
+        "rows": {
+          "certificate_authorities": 40,
+          "pki_acme_enrollment_configs": 100,
+          "pki_api_enrollment_configs": 100,
+          "pki_certificate_profiles": 102684,
+          "pki_certificate_templates_v2": 102684,
+          "pki_est_enrollment_configs": 100,
+          "projects": 20
+        },
+        "schema": {
+          "certificate_authorities": {
+            "oid": 341979,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              },
+              "projectId": {
+                "number": 2,
+                "type": "character varying(36)",
+                "nullable": false,
+                "default": null
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"projectId\") REFERENCES projects(id) ON DELETE CASCADE",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "certificate_policies_to_copy": {
+            "oid": 844762,
+            "columns": {
+              "n": {
+                "number": 1,
+                "type": "bigint",
+                "nullable": false,
+                "default": "identity"
+              },
+              "id": {
+                "number": 2,
+                "type": "uuid",
+                "nullable": false,
+                "default": null
+              },
+              "done": {
+                "number": 3,
+                "type": "boolean",
+                "nullable": false,
+                "default": "false"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (n)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (n)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "certificate_profiles_to_fill": {
+            "oid": 844778,
+            "columns": {
+              "n": {
+                "number": 1,
+                "type": "bigint",
+                "nullable": false,
+                "default": "identity"
+              },
+              "id": {
+                "number": 2,
+                "type": "uuid",
+                "nullable": false,
+                "default": null
+              },
+              "done": {
+                "number": 3,
+                "type": "boolean",
+                "nullable": false,
+                "default": "false"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (n)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (n)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "nightferry_backfill": {
+            "oid": 844768,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "text",
+                "nullable": false,
+                "default": null
+              },
+              "table_name": {
+                "number": 2,
+                "type": "text",
+                "nullable": true,
+                "default": null
+              },
+              "plan_hash": {
+                "number": 3,
+                "type": "text",
+                "nullable": true,
+                "default": null
+              },
+              "last_key": {
+                "number": 4,
+                "type": "text",
+                "nullable": true,
+                "default": null
+              },
+              "end_key": {
+                "number": 5,
+                "type": "text",
+                "nullable": true,
+                "default": null
+              },
+              "batches": {
+                "number": 6,
+                "type": "integer",
+                "nullable": false,
+                "default": "0"
+              },
+              "rows": {
+                "number": 7,
+                "type": "bigint",
+                "nullable": false,
+                "default": "0"
+              },
+              "finished_at": {
+                "number": 8,
+                "type": "timestamp with time zone",
+                "nullable": true,
+                "default": null
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "pki_acme_enrollment_configs": {
+            "oid": 342002,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "pki_api_enrollment_configs": {
+            "oid": 341996,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "pki_certificate_policies": {
+            "oid": 844732,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              },
+              "projectId": {
+                "number": 2,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "name": {
+                "number": 3,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "description": {
+                "number": 4,
+                "type": "character varying(255)",
+                "nullable": true,
+                "default": null
+              },
+              "subject": {
+                "number": 5,
+                "type": "jsonb",
+                "nullable": true,
+                "default": null
+              },
+              "sans": {
+                "number": 6,
+                "type": "jsonb",
+                "nullable": true,
+                "default": null
+              },
+              "keyUsages": {
+                "number": 7,
+                "type": "jsonb",
+                "nullable": true,
+                "default": null
+              },
+              "extendedKeyUsages": {
+                "number": 8,
+                "type": "jsonb",
+                "nullable": true,
+                "default": null
+              },
+              "algorithms": {
+                "number": 9,
+                "type": "jsonb",
+                "nullable": true,
+                "default": null
+              },
+              "validity": {
+                "number": 10,
+                "type": "jsonb",
+                "nullable": true,
+                "default": null
+              },
+              "createdAt": {
+                "number": 11,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "updatedAt": {
+                "number": 12,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              },
+              {
+                "definition": "btree (name, \"projectId\")",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              },
+              {
+                "kind": "unique constraint",
+                "definition": "UNIQUE (name, \"projectId\")",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"projectId\") REFERENCES projects(id) ON DELETE CASCADE",
+                "validated": true
+              }
+            ],
+            "triggers": [
+              {
+                "definition": "BEFORE UPDATE ON public.pki_certificate_policies FOR EACH ROW EXECUTE FUNCTION on_update_timestamp()",
+                "enabled": true
+              },
+              {
+                "definition": "BEFORE DELETE OR UPDATE ON public.pki_certificate_policies FOR EACH STATEMENT EXECUTE FUNCTION certificate_policies_take_turns()",
+                "enabled": true
+              },
+              {
+                "definition": "AFTER INSERT OR DELETE OR UPDATE ON public.pki_certificate_policies FOR EACH ROW EXECUTE FUNCTION certificate_policies_to_templates()",
+                "enabled": true
+              }
+            ]
+          },
+          "pki_certificate_profiles": {
+            "oid": 342027,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              },
+              "projectId": {
+                "number": 2,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "caId": {
+                "number": 3,
+                "type": "uuid",
+                "nullable": true,
+                "default": null
+              },
+              "certificateTemplateId": {
+                "number": 4,
+                "type": "uuid",
+                "nullable": false,
+                "default": null
+              },
+              "slug": {
+                "number": 5,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "description": {
+                "number": 6,
+                "type": "character varying(255)",
+                "nullable": true,
+                "default": null
+              },
+              "enrollmentType": {
+                "number": 7,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "estConfigId": {
+                "number": 8,
+                "type": "uuid",
+                "nullable": true,
+                "default": null
+              },
+              "apiConfigId": {
+                "number": 9,
+                "type": "uuid",
+                "nullable": true,
+                "default": null
+              },
+              "createdAt": {
+                "number": 10,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "updatedAt": {
+                "number": 11,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "acmeConfigId": {
+                "number": 12,
+                "type": "uuid",
+                "nullable": true,
+                "default": null
+              },
+              "issuerType": {
+                "number": 13,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": "'ca'::character varying"
+              },
+              "externalConfigs": {
+                "number": 14,
+                "type": "text",
+                "nullable": true,
+                "default": null
+              },
+              "certificatePolicyId": {
+                "number": 15,
+                "type": "uuid",
+                "nullable": false,
+                "default": null
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              },
+              {
+                "definition": "btree (slug, \"projectId\")",
+                "unique": true,
+                "valid": true
+              },
+              {
+                "definition": "btree (\"acmeConfigId\")",
+                "unique": false,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "check",
+                "definition": "CHECK (((\"enrollmentType\")::text = ANY ((ARRAY['api'::character varying, 'est'::character varying, 'acme'::character varying])::text[])))",
+                "validated": true
+              },
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"projectId\") REFERENCES projects(id) ON DELETE CASCADE",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"caId\") REFERENCES certificate_authorities(id)",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"certificateTemplateId\") REFERENCES pki_certificate_templates_v2(id)",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"estConfigId\") REFERENCES pki_est_enrollment_configs(id) ON DELETE SET NULL",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"apiConfigId\") REFERENCES pki_api_enrollment_configs(id) ON DELETE SET NULL",
+                "validated": true
+              },
+              {
+                "kind": "unique constraint",
+                "definition": "UNIQUE (slug, \"projectId\")",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"acmeConfigId\") REFERENCES pki_acme_enrollment_configs(id) ON DELETE SET NULL",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"certificatePolicyId\") REFERENCES pki_certificate_policies(id)",
+                "validated": true
+              }
+            ],
+            "triggers": [
+              {
+                "definition": "BEFORE UPDATE ON public.pki_certificate_profiles FOR EACH ROW EXECUTE FUNCTION on_update_timestamp()",
+                "enabled": true
+              },
+              {
+                "definition": "BEFORE INSERT OR UPDATE ON public.pki_certificate_profiles FOR EACH ROW EXECUTE FUNCTION certificate_profiles_policy()",
+                "enabled": true
+              }
+            ]
+          },
+          "pki_certificate_templates_v2": {
+            "oid": 342008,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              },
+              "projectId": {
+                "number": 2,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "name": {
+                "number": 3,
+                "type": "character varying(255)",
+                "nullable": false,
+                "default": null
+              },
+              "description": {
+                "number": 4,
+                "type": "character varying(255)",
+                "nullable": true,
+                "default": null
+              },
+              "subject": {
+                "number": 5,
+                "type": "jsonb",
+                "nullable": true,
+                "default": null
+              },
+              "sans": {
+                "number": 6,
+                "type": "jsonb",
+                "nullable": true,
+                "default": null
+              },
+              "keyUsages": {
+                "number": 7,
+                "type": "jsonb",
+                "nullable": true,
+                "default": null
+              },
+              "extendedKeyUsages": {
+                "number": 8,
+                "type": "jsonb",
+                "nullable": true,
+                "default": null
+              },
+              "algorithms": {
+                "number": 9,
+                "type": "jsonb",
+                "nullable": true,
+                "default": null
+              },
+              "validity": {
+                "number": 10,
+                "type": "jsonb",
+                "nullable": true,
+                "default": null
+              },
+              "createdAt": {
+                "number": 11,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              },
+              "updatedAt": {
+                "number": 12,
+                "type": "timestamp with time zone",
+                "nullable": false,
+                "default": "CURRENT_TIMESTAMP"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              },
+              {
+                "definition": "btree (name, \"projectId\")",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              },
+              {
+                "kind": "foreign key",
+                "definition": "FOREIGN KEY (\"projectId\") REFERENCES projects(id) ON DELETE CASCADE",
+                "validated": true
+              },
+              {
+                "kind": "unique constraint",
+                "definition": "UNIQUE (name, \"projectId\")",
+                "validated": true
+              }
+            ],
+            "triggers": [
+              {
+                "definition": "BEFORE UPDATE ON public.pki_certificate_templates_v2 FOR EACH ROW EXECUTE FUNCTION on_update_timestamp()",
+                "enabled": true
+              },
+              {
+                "definition": "BEFORE DELETE OR UPDATE ON public.pki_certificate_templates_v2 FOR EACH STATEMENT EXECUTE FUNCTION certificate_policies_take_turns()",
+                "enabled": true
+              },
+              {
+                "definition": "AFTER INSERT OR DELETE OR UPDATE ON public.pki_certificate_templates_v2 FOR EACH ROW EXECUTE FUNCTION certificate_templates_to_policies()",
+                "enabled": true
+              }
+            ]
+          },
+          "pki_est_enrollment_configs": {
+            "oid": 341990,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "uuid",
+                "nullable": false,
+                "default": "gen_random_uuid()"
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          },
+          "projects": {
+            "oid": 341974,
+            "columns": {
+              "id": {
+                "number": 1,
+                "type": "character varying(36)",
+                "nullable": false,
+                "default": null
+              }
+            },
+            "indexes": [
+              {
+                "definition": "btree (id)",
+                "unique": true,
+                "valid": true
+              }
+            ],
+            "constraints": [
+              {
+                "kind": "primary key",
+                "definition": "PRIMARY KEY (id)",
+                "validated": true
+              }
+            ],
+            "triggers": []
+          }
+        },
+        "outcome": {
+          "status": "completed"
+        },
+        "inserted": {
+          "pki_certificate_templates_v2": 1950,
+          "pki_certificate_profiles": 2386,
+          "pki_certificate_policies": 436
+        }
+      }
+    ],
+    "startedAt": "2026-12-20T04:52:03.079Z",
+    "finishedAt": "2026-12-20T04:52:46.273Z",
+    "missing": [],
+    "loosened": [],
+    "destroyed": []
+  }
+}

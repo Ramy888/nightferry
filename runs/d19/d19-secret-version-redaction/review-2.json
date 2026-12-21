@@ -1,0 +1,42 @@
+{
+  "unit": "d19-secret-version-redaction",
+  "round": 2,
+  "sha": "9bfdcc45836079e06121b16c4113caab2719c1cd",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "verdict": "send_back",
+  "sentBack": false,
+  "findings": [
+    {
+      "file": "target/secret-version-redaction/migrations/20260205204147_redact-secret-version-values.ts",
+      "quote": "const VERSIONS = `\"${TableName.SecretVersionV2}\"`;",
+      "problem": "hasConstraint casts this quoted identifier to regclass, so it looks for a relation whose name literally includes the double quotes and never matches the real table secret_versions_v2; a re-run after a partial failure would then try to ADD CONSTRAINT on an existing constraint and fail instead of resuming.",
+      "change": "Make hasConstraint look up the unquoted table name (for example regclass without the surrounding quotes) so constraint existence is detected correctly and the migration can resume."
+    },
+    {
+      "file": "target/secret-version-redaction/README.md",
+      "quote": "Each column is added by its own `ALTER TABLE`.",
+      "problem": "The README states columns are added one ALTER TABLE at a time, which the migration does not do in a way that matches the stated lock behavior and obscures the actual strong-lock exposure.",
+      "change": "Update the README to describe the actual single ALTER TABLE that adds all four columns."
+    }
+  ],
+  "dropped": [
+    {
+      "file": "target/secret-version-redaction/migrations/20260205204147_redact-secret-version-values.ts",
+      "quote": "const COLUMNS = [\n  { name: \"redactedAt\", type: \"timestamptz\" },\n  { name: \"isRedacted\", type: \"boolean NOT NULL DEFAULT false\" },\n  { name: \"redactedByUserId\", type: \"uuid\" },\n  { name: \"parentVersionId\", type: \"uuid\" },\n];",
+      "problem": "Every ALTER TABLE ADD COLUMN takes an ACCESS EXCLUSIVE lock on secret_versions_v2, yet the migration holds no lock across the loop; the four separate ADD COLUMN statements serialize with each other and with writes, so the long-running release can still be blocked behind the migration's repeated strong-lock acquisitions instead of the single upstream lock.",
+      "change": "Add the four columns in one ALTER TABLE statement so the strong lock is taken once."
+    },
+    {
+      "file": "target/secret-version-redaction/migrations/20260205204147_redact-secret-version-values.ts",
+      "quote": "await waitPatiently(client);\n    await ensureIndex({",
+      "problem": "waitPatiently sets lock_timeout to 60s right before ensureIndex, so if an index build is already running in another session the migration's CREATE INDEX CONCURRENTLY blocks for up to 60 seconds while holding its lock request and queueing writes, contradicting the README's promise that a strong lock waits at most 100 ms and lets writes pass.",
+      "change": "Set the short STRONG_LOCK_TIMEOUT before the concurrent index build so a conflicting running build fails fast and lets writes through, then retry."
+    },
+    {
+      "file": "target/secret-version-redaction/migrations/20260205204147_redact-secret-version-values.ts",
+      "quote": "await client.query(`RESET lock_timeout`).catch(() => undefined);\n    await knex.client.releaseConnection(client);",
+      "problem": "RESET lock_timeout restores the session/default lock timeout instead of the value that was in effect when the connection was borrowed, so a pooled connection whose lock_timeout was intentionally changed by a caller is left reset and the next borrower sees the wrong timeout.",
+      "change": "Record lock_timeout before changing it and restore exactly that value in the finally block."
+    }
+  ]
+}

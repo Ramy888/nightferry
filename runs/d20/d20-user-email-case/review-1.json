@@ -1,0 +1,42 @@
+{
+  "unit": "d20-user-email-case",
+  "round": 1,
+  "sha": "93f58d681dd1806989d43079894589ee1f2879a2",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "verdict": "send_back",
+  "sentBack": true,
+  "findings": [
+    {
+      "file": "target/user-email-case/migrations/20250430174352_email-case-change.ts",
+      "quote": "export const config = { transaction: false };",
+      "problem": "A migration marked non-transactional performs DDL and data changes without atomicity: if the backfill fails partway, lowercase writes and index builds are left half-applied and there is no rollback, so a re-run must be safe by construction rather than by transaction.",
+      "change": "Either keep transaction: false only around the concurrent index operations and wrap the backfill in a transaction, or document and make the re-run idempotent so a partial run cannot leave users half-lowercased with a dangling helper index."
+    },
+    {
+      "file": "target/user-email-case/migrations/20250430174352_email-case-change.ts",
+      "quote": "const KEY_INDEX = `${TableName.Users}_email_case_key_idx`;",
+      "problem": "The index name says it is for email case, but it is a helper index on hash(id) used to walk both the email and the username backfill, so the name misdescribes what the object is.",
+      "change": "Rename the helper index to something that describes its real purpose, such as users_email_case_backfill_key_idx, and update the README accordingly."
+    }
+  ],
+  "dropped": [
+    {
+      "file": "target/user-email-case/migrations/20250430174352_email-case-change.ts",
+      "quote": "async function toLowerCase(client: Client, url: string, change: LowerCase): Promise<void> {\n  const { id, column, where } = change;\n  await client.query(`\n    CREATE OR REPLACE VIEW ${id} AS\n    SELECT ${KEY} AS key, ${column}\n    FROM \"${TableName.Users}\" AS person\n    WHERE NOT \"isGhost\" AND ${column} <> lower(${column}) AND ${where}\n  `);\n  await backfill(url, change);\n  await client.query(`DROP VIEW ${id}`);\n}",
+      "problem": "If runBackfill throws, the view created in this function is never dropped, so a failed run leaves a view behind and the next run relies on CREATE OR REPLACE to heal it rather than cleaning up its own failure.",
+      "change": "Wrap the backfill call in try/finally and drop the view in the finally block so a failed run always removes its view."
+    },
+    {
+      "file": "target/user-email-case/migrations/20250430174352_email-case-change.ts",
+      "quote": "async function backfill(url: string, { id, column }: LowerCase): Promise<void> {\n  const plan = { id, table: id, key: \"key\", set: `${column} = lower(${column})`, where: \"true\", batchSize: BATCH_SIZE };\n  for (let attempt = 1; ; attempt++) {\n    try {\n      await runBackfill({ url, plan, pauseMs: PAUSE_MS, lockTimeoutMs: BATCH_LOCK_TIMEOUT_MS, retries: BATCH_RETRIES });\n      return;\n    } catch (error) {\n      if (errorCode(error) !== UNIQUE_VIOLATION || attempt === UNIQUE_ATTEMPTS) throw error;\n    }\n  }\n}",
+      "problem": "On a unique violation the whole backfill is retried from its progress point, so the same conflicting row is retried up to UNIQUE_ATTEMPTS times instead of being skipped, which can fail a migration that could otherwise finish and leaves the README's claim that the batch \"leaves both alone\" unfulfilled.",
+      "change": "Make runBackfill skip a row that conflicts with a concurrently inserted lowercase value (or commit each batch's progress and advance past conflicts) so one concurrent sign-up cannot retry-fail the entire migration."
+    },
+    {
+      "file": "test/target/user-email-case-online.test.ts",
+      "quote": "expect(await query(\"SELECT id, batches, rows::int AS rows FROM nightferry_backfill ORDER BY id\")).toEqual([\n      { id: \"users_email_lower_case\", batches: 2, rows: 1350 },\n      { id: \"users_username_lower_case\", batches: 2, rows: 1250 },\n    ]);",
+      "problem": "The test hard-codes exact batch counts and row totals that depend on the seed distribution, so any change to the seed or to batching breaks the test even when the migration behaves correctly; it asserts implementation detail rather than the required outcome.",
+      "change": "Replace the exact counts with assertions that every non-ghost user with capitals was lowered, no row was written twice, and both backfill ids reached a completed state."
+    }
+  ]
+}
