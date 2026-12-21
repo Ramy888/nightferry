@@ -1,47 +1,109 @@
 import type { Knex } from "knex";
+import type { Client } from "pg";
 
+import { ensureIndex } from "../../../src/backfill/index-state.ts";
+import { defaultSleep } from "../../../src/rehearsal/db.ts";
+import { briefly } from "../../certificates/online.ts";
 import { TableName } from "../../tables.ts";
 
-export async function up(knex: Knex): Promise<void> {
-  const hasEmail = await knex.schema.hasColumn(TableName.Users, "email");
-  const hasUsername = await knex.schema.hasColumn(TableName.Users, "username");
-  if (hasEmail) {
-    await knex(TableName.Users)
-      .where({ isGhost: false })
-      .update({
-        // @ts-ignore email assume string this is expected
-        email: knex.raw("lower(email)")
-      });
-  }
-  if (hasUsername) {
-    await knex.schema.raw(`
-      CREATE INDEX IF NOT EXISTS ${TableName.Users}_lower_username_idx 
-      ON ${TableName.Users} (LOWER(username))
-    `);
+// Every step commits on its own, so no lock outlives its step, and every step can run again after an interruption.
+// Postgres also refuses to build or drop an index CONCURRENTLY inside a transaction.
+export const config = { transaction: false };
 
-    const duplicatesSubquery = knex(TableName.Users)
-      .select(knex.raw("lower(username) as lowercase_username"))
-      .groupBy("lowercase_username")
-      .having(knex.raw("count(*)"), ">", 1);
+const TABLE = TableName.Users;
 
-    // Update usernames to lowercase where they won't create duplicates
-    await knex(TableName.Users)
-      .where({ isGhost: false })
-      .whereRaw("username <> lower(username)") // Only update if not already lowercase
-      // @ts-ignore username assume string this is expected
-      .whereNotIn(knex.raw("lower(username)"), duplicatesSubquery)
-      .update({
-        // @ts-ignore username assume string this is expected
-        username: knex.raw("lower(username)")
-      });
+export const INDEX = `${TABLE}_lower_username_idx`;
+
+// Written as Postgres prints it back, so that ensureIndex adopts the index upstream's migration may already have built.
+export const CREATE_INDEX_SQL = `CREATE INDEX CONCURRENTLY ${INDEX} ON ${TABLE} (lower((username)::text))`;
+
+export const DROP_INDEX_SQL = `DROP INDEX CONCURRENTLY IF EXISTS ${INDEX}`;
+
+// A build whose migration was killed can still be running in the database.
+const WAIT_FOR_BUILD_MS = 10 * 60_000;
+
+export const BATCH_SIZE = 1000;
+
+// Lets the app's updates of a user that a batch held go first.
+const PAUSE_MS = 50;
+
+// Upstream leaves a username as it is when another user, a ghost too, has it in another case. The index above makes this
+// a lookup per row.
+const USERNAME_FREE = `NOT EXISTS (
+  SELECT FROM "${TABLE}" AS twin
+  WHERE lower(twin."username") = lower(person."username") AND twin."id" <> person."id"
+)`;
+
+interface Change {
+  set: string;
+  where: string;
+}
+
+// Upstream lowers every email that is not a ghost's; rows already in lower case are left unwritten.
+const LOWER_EMAIL: Change = { set: `"email" = lower(person."email")`, where: `person."email" <> lower(person."email")` };
+
+const LOWER_USERNAME: Change = {
+  set: `"username" = CASE WHEN ${USERNAME_FREE} THEN lower(person."username") ELSE person."username" END`,
+  where: `(person."username" <> lower(person."username") AND ${USERNAME_FREE})`,
+};
+
+// Weak locks that let writes go on, also while they are waited for. A lock_timeout here would only leave an invalid
+// index behind.
+async function buildIndex(knex: Knex): Promise<void> {
+  const client: Client = await knex.client.acquireConnection();
+  try {
+    await ensureIndex({ client, name: INDEX, createSql: CREATE_INDEX_SQL, waitMs: WAIT_FOR_BUILD_MS });
+  } finally {
+    await knex.client.releaseConnection(client);
   }
 }
 
-export async function down(knex: Knex): Promise<void> {
-  const hasUsername = await knex.schema.hasColumn(TableName.Users, "username");
-  if (hasUsername) {
-    await knex.schema.raw(`
-  DROP INDEX IF EXISTS ${TableName.Users}_lower_username_idx
-`);
+/** Lowers the users among the next `BATCH_SIZE` ids after `after`, and returns the last of those ids. */
+async function lowerBatch(knex: Knex, changes: Change[], after: string | null): Promise<string | null> {
+  // Row locks on one batch, for one short transaction; `briefly` gives up a lock the app holds and tries again.
+  return briefly(knex, async (trx) => {
+    const { rows } = await trx.raw<{ rows: { last: string | null }[] }>(
+      `SELECT "id"::text AS last FROM (
+         SELECT "id" FROM "${TABLE}" WHERE (?::uuid IS NULL OR "id" > ?::uuid) ORDER BY "id" LIMIT ${BATCH_SIZE}
+       ) AS batch ORDER BY "id" DESC LIMIT 1`,
+      [after, after],
+    );
+    const last = rows[0]?.last ?? null;
+    if (last === null) return null;
+    await trx.raw(
+      `UPDATE "${TABLE}" AS person SET ${changes.map(({ set }) => set).join(", ")}
+       WHERE (?::uuid IS NULL OR person."id" > ?::uuid) AND person."id" <= ?::uuid AND NOT person."isGhost"
+         AND (${changes.map(({ where }) => where).join(" OR ")})`,
+      [after, after, last],
+    );
+    return last;
+  });
+}
+
+// Walks the users in id order. Rows lowered by an interrupted run no longer match, so a new run only passes over them.
+async function lowerUsers(knex: Knex, changes: Change[]): Promise<void> {
+  if (changes.length === 0) return;
+  let after = await lowerBatch(knex, changes, null);
+  while (after !== null) {
+    await defaultSleep(PAUSE_MS);
+    after = await lowerBatch(knex, changes, after);
   }
+}
+
+export async function up(knex: Knex): Promise<void> {
+  const hasEmail = await knex.schema.hasColumn(TABLE, "email");
+  const hasUsername = await knex.schema.hasColumn(TABLE, "username");
+  // Before the usernames, whose check for another user with the same name uses it.
+  if (hasUsername) await buildIndex(knex);
+  const changes: Change[] = [];
+  if (hasEmail) changes.push(LOWER_EMAIL);
+  if (hasUsername) changes.push(LOWER_USERNAME);
+  await lowerUsers(knex, changes);
+}
+
+// Like upstream's, leaves the emails and usernames in lower case.
+export async function down(knex: Knex): Promise<void> {
+  const hasUsername = await knex.schema.hasColumn(TABLE, "username");
+  // Lets writes go on.
+  if (hasUsername) await knex.raw(DROP_INDEX_SQL);
 }
