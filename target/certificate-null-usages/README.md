@@ -25,8 +25,8 @@ adds new ones while the migration runs.
 
 ## What was adapted
 
-- `migrations/20260831165247_certificates-remove-null-extended-key-usages.ts` is upstream's word for word, apart from its
-  imports.
+- `migrations/20260831165247_certificates-remove-null-extended-key-usages.ts` was upstream's word for word, apart from its
+  imports. It is now rewritten to run while the app serves traffic; see below.
 - `writers.ts` holds the SQL Knex produces for upstream's DAL calls, not the services that make them.
 - The service assigns a certificate to an application only once. `assign-certificate` comes back to the same hundred
   certificates, with another application each time.
@@ -46,6 +46,29 @@ The parent tables hold only the columns that foreign keys and the writes use.
 ## What is left out
 
 The writes that renew a certificate, and the deletes, which the judge would take for lost rows.
+
+## The rewrite for a running app
+
+Upstream's single update held a lock on every broken certificate until the last of a million rows was read, and kept
+`assign-certificate` waiting 3.7 s. The rewrite (`online.ts`, `config = { transaction: false }`):
+
+1. returns early if `certificates` has no `extendedKeyUsages`;
+2. creates `certificate_strip_null_extended_key_usages()` and the trigger `certificate_keep_extended_key_usages_null_free`,
+   `BEFORE INSERT OR UPDATE OF "extendedKeyUsages"`, which takes empty elements out of what any release writes, so nothing
+   written during the cleanup is missed. It waits at most 100 ms for its lock and tries again;
+3. walks the certificates by id, 2,000 at a time, each batch in a transaction of its own with a 100 ms `lock_timeout`, and
+   applies `array_remove` to those with an empty element. `runBackfill` walks an integer key, and this table has only a
+   uuid. A run that was interrupted goes on with the certificates that are still broken.
+
+The schema, the column and the values end as upstream's migration leaves them; missing usages stay missing. `down` drops
+the trigger and function only. `contract/20260831165248_drop-null-usages-trigger.ts`, which a person signs and runs later,
+drops them too, once no release can write an empty element; its `down` only brings them back. It does not clean again:
+no release that can run then writes an empty element, and rewriting every certificate would take the row locks the
+rewrite avoids. Running the migration's `up` again cleans any row written meanwhile.
+
+Creating or dropping the trigger takes SHARE ROW EXCLUSIVE on `certificates`, which blocks the app's inserts, updates and
+deletes while it is held. Each of these statements therefore runs alone in its own transaction with a 100 ms
+`lock_timeout`, and is retried after the queued writes went through.
 
 ## What to know when judging
 
