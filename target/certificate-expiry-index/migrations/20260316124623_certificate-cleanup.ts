@@ -68,10 +68,10 @@ export async function up(knex: Knex): Promise<void> {
 // projects, for a change to the catalog only.
 export async function down(knex: Knex): Promise<void> {
   await refuseTransaction(knex);
-  await knex.raw(`DROP INDEX CONCURRENTLY IF EXISTS "${INDEX_NAME}"`);
   await briefly(knex, async (trx) => {
     if (!(await trx.schema.hasTable(TableName.CertificateCleanupConfig))) return;
     await dropOnUpdateTrigger(trx, TableName.CertificateCleanupConfig);
     await trx.schema.dropTableIfExists(TableName.CertificateCleanupConfig);
   });
+  await knex.raw(`DROP INDEX CONCURRENTLY IF EXISTS "${INDEX_NAME}"`);
 }

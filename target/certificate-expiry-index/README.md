@@ -31,7 +31,7 @@ Upstream's plain `CREATE INDEX` held SHARE on `certificates` for the whole build
 - `idx_certificates_not_after` is built with `CREATE INDEX CONCURRENTLY IF NOT EXISTS` through `ensureIndex`, on a connection
   of its own with no transaction. Writes to `certificates` go on during the build; an index an interrupted run left invalid is
   rebuilt, and one of the same name with another definition is refused.
-- `down` drops the index with `DROP INDEX CONCURRENTLY IF EXISTS`, then the trigger and the table in a short transaction. Both
+- `down` drops the trigger and the table in a short transaction, then the index with `DROP INDEX CONCURRENTLY IF EXISTS`. Both
   `up` and `down` can run again after an interruption.
 
 - Both `up` and `down` first refuse to run inside a transaction, with an error that says to apply the migration with
