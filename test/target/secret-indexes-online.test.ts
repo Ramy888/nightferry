@@ -159,21 +159,55 @@ describe("the secrets index migration on a running app", () => {
     expect(await indexValid()).toBe(true);
   });
 
-  it("refuses a transaction that knex did not open once it has written", async () => {
-    await withClient(url, async (client) => {
-      await client.query("BEGIN");
-      await client.query("SELECT txid_current()");
+  // A knex whose only connection is `client`, so the migration sees the transaction opened on it.
+  const onConnection = async (opening: string[], run: (inner: Knex) => Promise<unknown>) =>
+    withClient(url, async (client) => {
+      for (const sql of opening) await client.query(sql);
       const inner = knex({ client: "pg", connection: url, pool: { min: 0, max: 1 } });
       inner.client.acquireConnection = async () => client;
       inner.client.releaseConnection = async () => undefined;
       try {
-        await expect(migration.up(inner)).rejects.toThrow(migration.IN_TRANSACTION_MESSAGE);
+        await run(inner);
       } finally {
         await client.query("ROLLBACK");
         await inner.destroy();
       }
     });
+
+  it("refuses a transaction that knex did not open once it has an id", async () => {
+    await onConnection(["BEGIN", "SELECT txid_current()"], (inner) =>
+      expect(migration.up(inner)).rejects.toThrow(migration.IN_TRANSACTION_MESSAGE),
+    );
     expect(await indexValid()).toBeUndefined();
+  });
+
+  it("refuses a transaction that knex did not open before it has done anything", async () => {
+    await onConnection(["BEGIN"], (inner) => expect(migration.up(inner)).rejects.toThrow(migration.IN_TRANSACTION_MESSAGE));
+    expect(await indexValid()).toBeUndefined();
+
+    await migration.up(db);
+    await onConnection(["BEGIN"], (inner) => expect(migration.down(inner)).rejects.toThrow(migration.IN_TRANSACTION_MESSAGE));
+    expect(await indexValid()).toBe(true);
+  });
+
+  it("checks for a transaction and changes the index on the one connection it holds", async () => {
+    const inner = knex({ client: "pg", connection: url, pool: { min: 0, max: 1 } });
+    const acquired: unknown[] = [];
+    const acquire = inner.client.acquireConnection.bind(inner.client);
+    inner.client.acquireConnection = async () => {
+      const connection = await acquire();
+      acquired.push(connection);
+      return connection;
+    };
+    try {
+      await migration.up(inner);
+      expect(await indexValid()).toBe(true);
+      await migration.down(inner);
+      expect(await indexValid()).toBeUndefined();
+    } finally {
+      await inner.destroy();
+    }
+    expect(acquired).toHaveLength(2);
   });
 
   it("goes back, also when repeated, and both releases write before and after", async () => {

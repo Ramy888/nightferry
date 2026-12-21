@@ -30,7 +30,10 @@ of 3 runs) against a bound of 250 ms. The rewrite delivers the same schema and d
   with another definition is refused.
 - `down` drops the index with `DROP INDEX CONCURRENTLY IF EXISTS`, so it lets writes go on and can run again.
 - As upstream, both do nothing when `secrets`, `folderId` or `userId` is missing.
-- Both refuse to run inside a transaction, with an error that says to apply the migration with `transaction: false`.
+- Both take one connection from the pool and do all their work on it: the check for a transaction, the check for the table
+  and columns, and the build or the drop. The check refuses a transaction Knex opened, one already assigned an id on that
+  connection, and an open block that has done nothing yet, with an error that says to apply the migration with
+  `transaction: false`.
 
 Nothing is renamed or dropped, and no write changes (`newWriters` are `oldWriters`), so no trigger or contract step is needed.
 
