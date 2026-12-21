@@ -147,6 +147,39 @@ describe("the email case migration on a running app", () => {
     expect(await disagreeing()).toEqual(agreeing);
   });
 
+  it("builds the index without taking a connection from the pool", async () => {
+    const single = knex({ client: "pg", connection: url, pool: { min: 0, max: 1 }, acquireConnectionTimeout: 1000 });
+    try {
+      const outcome = await withClient(url, (holder) =>
+        withClient(url, async (watcher) => {
+          // A CONCURRENTLY build waits for this transaction to end.
+          await holder.query("BEGIN");
+          await holder.query(`UPDATE users SET "consecutiveFailedPasswordAttempts" = 0 WHERE id = $1`, [idOf("user", 2)]);
+          const settled = Promise.allSettled([migration.up(single)]);
+          try {
+            await waitUntil("the build to wait for the transaction", async () => {
+              const { rowCount } = await watcher.query(
+                `SELECT 1 FROM pg_stat_progress_create_index p JOIN pg_class c ON c.oid = p.index_relid
+                 WHERE c.relname = $1`,
+                [migration.INDEX],
+              );
+              return rowCount === 1;
+            });
+            expect((await single.raw("SELECT 1 AS one")).rows).toEqual([{ one: 1 }]);
+          } finally {
+            await holder.query("COMMIT");
+          }
+          return (await settled)[0];
+        }),
+      );
+      expect(outcome).toMatchObject({ status: "fulfilled" });
+    } finally {
+      await single.destroy();
+    }
+    expect(await index()).toEqual(built);
+    expect(await disagreeing()).toEqual(agreeing);
+  });
+
   it("finishes after an interruption that left the index invalid and some users lowered", async () => {
     await db.raw(`UPDATE users SET email = lower(email), username = lower(username) WHERE username LIKE 'User.1%'`);
     await db.raw(`CREATE INDEX ${migration.INDEX} ON users (lower(username))`);

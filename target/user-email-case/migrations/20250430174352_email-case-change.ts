@@ -1,9 +1,9 @@
 import type { Knex } from "knex";
-import type { Client } from "pg";
 
 import { ensureIndex } from "../../../src/backfill/index-state.ts";
-import { defaultSleep } from "../../../src/rehearsal/db.ts";
+import { close, connect, defaultSleep } from "../../../src/rehearsal/db.ts";
 import { briefly } from "../../certificates/online.ts";
+import { connectionUrl } from "../../event-outbox/online.ts";
 import { TableName } from "../../tables.ts";
 
 // Every step commits on its own, so no lock outlives its step, and every step can run again after an interruption.
@@ -14,7 +14,9 @@ const TABLE = TableName.Users;
 
 export const INDEX = `${TABLE}_lower_username_idx`;
 
-// Written as Postgres prints it back, so that ensureIndex adopts the index upstream's migration may already have built.
+// `username` is a varchar, so Postgres stores and prints the expression with the cast however it was written, also for
+// upstream's `lower(username)`. ensureIndex compares the text, so the cast is written here too, or it would refuse the
+// index upstream's migration may already have built.
 export const CREATE_INDEX_SQL = `CREATE INDEX CONCURRENTLY ${INDEX} ON ${TABLE} (lower((username)::text))`;
 
 export const DROP_INDEX_SQL = `DROP INDEX CONCURRENTLY IF EXISTS ${INDEX}`;
@@ -48,13 +50,14 @@ const LOWER_USERNAME: Change = {
 };
 
 // Weak locks that let writes go on, also while they are waited for. A lock_timeout here would only leave an invalid
-// index behind.
+// index behind. The build, and the wait for one a killed run left going, happen on a connection of their own, so they
+// take no connection from the pool the batches use; closing it ends the build if the migration is stopped.
 async function buildIndex(knex: Knex): Promise<void> {
-  const client: Client = await knex.client.acquireConnection();
+  const client = await connect(connectionUrl(knex));
   try {
     await ensureIndex({ client, name: INDEX, createSql: CREATE_INDEX_SQL, waitMs: WAIT_FOR_BUILD_MS });
   } finally {
-    await knex.client.releaseConnection(client);
+    await close(client);
   }
 }
 

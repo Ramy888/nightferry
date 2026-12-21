@@ -25,7 +25,11 @@ schema and the same users, in steps that each commit on their own (`config = { t
 
 1. `users_lower_username_idx` on `lower(username)`, built `CONCURRENTLY` through `ensureIndex`, which lets writes go on,
    adopts the index upstream's version built and rebuilds one an interrupted run left invalid. It comes first, because the
-   check for another user with the same name in another case uses it. Postgres keeps it in step with every write.
+   check for another user with the same name in another case uses it. Postgres keeps it in step with every write. The
+   build runs on a connection of its own, not one from Knex's pool, so waiting for it starves no batch, and closing that
+   connection ends a build whose migration is stopped. `username` is a `varchar`, so Postgres prints the expression as
+   `lower((username)::text)` however it was written; the migration writes it the same way because `ensureIndex` compares
+   the text.
 2. One walk over the users in `id` order, 1,000 ids per transaction with a pause of 50 ms between them, which lowers the
    email and the username of each user who is not a ghost in one update. A username is left as it is when another user, a
    ghost too, has it in another case, as upstream's does. Rows that are already in lower case are not written.
