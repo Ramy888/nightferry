@@ -64,6 +64,8 @@ logins, renewals and revocations go on.
 - A valid index that is already there is kept. One that an interrupted run left invalid is dropped and built again, so the
   migration can run again after an interruption. An index of the same name with another definition makes it fail rather
   than be taken for its own.
+- If a build of the same index is already in progress, `ensureIndex` waits up to 10 minutes for it, then fails
+  rather than start a second build. The migration itself does nothing else about such a build.
 - No lock_timeout is set: a build that timed out would only leave an invalid index behind, and the locks it waits for do
   not block writes.
 - `test/target/token-indexes-online.test.ts` checks that the indexes match upstream's, that the running release keeps

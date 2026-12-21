@@ -10,7 +10,7 @@ export const config = { transaction: false };
 
 const MIGRATION_TIMEOUT = 30 * 60 * 1000; // 30 minutes
 
-// A build whose migration was killed can still be running in the database.
+// How long ensureIndex waits for a build of the same index that is already in progress before it gives up.
 const WAIT_FOR_BUILD_MS = 10 * 60_000;
 
 // iat means IdentityAccessToken
