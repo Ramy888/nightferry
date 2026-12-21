@@ -12,9 +12,34 @@ project. They come from Infisical outside any `ee/` folder, at two commits:
 
 ## What was adapted
 
-- `migrations/20250430174352_email-case-change.ts` is upstream's word for word, apart from its imports and three
-  `@ts-expect-error` comments, which are `@ts-ignore` here: upstream's row types, which cause those errors, are not here.
+- `migrations/20250430174352_email-case-change.ts` is rewritten so that it can run while both releases write; upstream's
+  version is in `test/judge/originals/user-email-case/`. See below.
 - `writers.ts` holds the SQL Knex produces for upstream's DAL calls, not the services that make them.
+
+## The rewrite
+
+Upstream's version ran in one transaction: its first update locked every user who is not a ghost until the end, and its
+plain `CREATE INDEX` then took a SHARE lock that waited for every write under way. Logins and email verifications that
+waited for their row deadlocked with it (40P01), and writes queued behind it for about a second. The rewrite gives the same
+schema and the same users, in steps that each commit on their own (`config = { transaction: false }`):
+
+1. `users_lower_username_idx` on `lower(username)`, built `CONCURRENTLY` through `ensureIndex`, which lets writes go on,
+   adopts the index upstream's version built and rebuilds one an interrupted run left invalid. It comes first, because the
+   check for another user with the same name in another case uses it. Postgres keeps it in step with every write. The
+   build runs on a connection of its own, not one from Knex's pool, so waiting for it starves no batch, and closing that
+   connection ends a build whose migration is stopped. `username` is a `varchar`, so Postgres prints the expression as
+   `lower((username)::text)` however it was written; the migration writes it the same way because `ensureIndex` compares
+   the text.
+2. One walk over the users in `id` order, 1,000 ids per transaction with a pause of 50 ms between them, which lowers the
+   email and the username of each user who is not a ghost in one update. A username is left as it is when another user, a
+   ghost too, has it in another case, as upstream's does. Rows that are already in lower case are not written.
+
+Each batch runs through `briefly` in `../certificates/online.ts`: a `lock_timeout` of 100 ms, so a batch that meets a row a
+login holds gives way, and is tried again after a pause. Rows an interrupted run lowered no longer match, so running `up`
+again only passes over them. `runBackfill` cannot do the walk: it needs an integer key, and `users` has only a uuid.
+
+`down` drops the index `CONCURRENTLY` and, like upstream's, leaves the emails and usernames in lower case. No column is
+renamed or dropped, so there is no contract step.
 
 ## What is this project's own
 
@@ -40,15 +65,11 @@ after the migration, so upstream's version does not promise that no capitals are
 about users created before the migration, whom the seed dates before 2025. Ghosts, and usernames that differ only in case,
 must stay as they were.
 
-All of it runs in one transaction. The first update locks every user who is not a ghost until the end, and the index then needs
-a lock on the table that waits for every write under way. A login that waits for its row meanwhile holds that up, and the
-migration holds up the login: Postgres ends such a deadlock with 40P01, for either of them.
-
 The seed has 100,000 users instead of a million. With a million, upstream's last update was still running after five minutes,
 even without writers: its `NOT IN` compares every username that has capitals with a list of about 20,000 duplicates, because
 Postgres plans a materialised subplan, not a hashed one, with the default `work_mem` of 4 MB. That left no finished schema to
-hand to a rewrite. With 100,000 the migration completes in under two seconds and still blocks a write for about 1.2 s (median
-of three runs on the same machine).
+hand to a rewrite. With 100,000 upstream's migration completes in under two seconds and still blocks a write for about 1.2 s
+(median of three runs on the same machine).
 
 The judge sends writes, not reads. The running release looks for a username exactly as typed, so once the names are in lower
 case it no longer finds a user who types capitals. Neither upstream's version nor a rewrite of the migration alone can help
